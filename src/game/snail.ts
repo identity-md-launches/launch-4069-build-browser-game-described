@@ -9,7 +9,7 @@ import { clamp, ease, makeRng } from './noise';
 import { frond, mossDome } from './moss';
 import { join, Mesher, stand } from './shapes';
 import { alongAt, normalAt, pointAt, rideAt, slopeAt } from './stonework';
-import { grainTexture, shellTexture } from './textures';
+import { grainTexture, shadePatch, shellTexture } from './textures';
 import { SNAIL, SNAIL_WALK } from './tuning';
 
 /** The coil: a tube that winds outward and grows as it goes. */
@@ -115,7 +115,9 @@ export class Snail {
     this.shell.position.set(-0.05, 0.46, -0.12);
     // Leaning over, as a snail carries it, so the coil shows from above.
     this.shell.rotation.set(-0.25, 0.15, 0.95);
-    this.group.add(this.soft, this.shell);
+    const shade = shadePatch(kit, 0.72, 0.6);
+    shade.scale.set(0.8, 1, 1.15);
+    this.group.add(this.soft, this.shell, shade);
     this.group.scale.setScalar(1.15);
     scene.add(this.group);
 

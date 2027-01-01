@@ -5,7 +5,7 @@ import type { Kit } from '../platform/kit/types';
 import { clamp, ease, mix, smooth } from './noise';
 import { leaf, lump, Mesher, stand } from './shapes';
 import { alongAt, outAt, pointAt, V_TOP } from './stonework';
-import { grainTexture } from './textures';
+import { grainTexture, shadePatch } from './textures';
 import { ROBIN } from './tuning';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -88,7 +88,7 @@ export class Robin {
       for (const t of [-0.4, 0, 0.4]) leaf(shanks, new THREE.Vector3(s * 0.08, 0.008, -0.01), new THREE.Vector3(t, 0, 1).normalize(), UP, 0.12, 0.012, 0, brown, 1);
     }
     this.legs = add(this.group, shanks.build(), quill);
-    this.group.add(this.body);
+    this.group.add(this.body, shadePatch(kit, 0.42, 0.55));
     this.group.visible = false;
     scene.add(this.group);
   }

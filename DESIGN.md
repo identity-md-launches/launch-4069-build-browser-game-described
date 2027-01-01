@@ -88,8 +88,14 @@ The kit has three layouts: wide, upright (phones up to 600 wide) and short (500 
 
 Depth is real: one sun or moon with shadows, sky fill, one generated sky that everything reflects, fog, and a
 light bloom (strength 0.2, skipped at Low). Highlights are held to 5 before the bloom, and the edges and foot of the
-picture are drawn darker so the words stay readable (`HOLD`, `index.ts`).
+picture are drawn darker so the words stay readable (`HOLD`, `index.ts`). What stands on the stone or the grass also
+has a soft dark patch under it (`shadePatch`, `textures.ts`), so it still sits down at Low, where there are no shadows.
 On the HUD, `SHADE` is the only layer.
+
+The air (`air.ts`) is part of the depth. `lowFog()` gives every lit material the same fog, which grows with distance and
+lies thicker near the ground; 14 sheets of mist drift through the meadow. `mistAt()` in `sky.ts` says how much there is:
+most at dawn, some after each shower and at dusk, none at noon. It starts 6.5 units from the camera, so it never
+washes out the moss in front of the player.
 
 ## Shapes
 
@@ -105,12 +111,22 @@ only on the cottage and the pier, which people made.
   `clear`, and `update`. Places and numbers are in `tuning.ts`.
 - **Dew, seeds, plants, spores** (`dew.ts`, `seeds.ts`, `plants.ts`, `spores.ts`): one file for each thing to gather or
   grow. To add a plant, add its kind to `PlantKind`, a shape to `Plants` and its words to `PLANT_WORDS`.
-- **Life** (`life.ts`, `robin.ts`): butterflies, bees, fireflies and the robin.
+- **Life** (`life.ts`, `robin.ts`, `air.ts`): butterflies, bees, fireflies, the robin, swifts over the meadow by day, and
+  leaves that come down and blow along the wall in a gust.
 - **Words** (`talk.ts`, `aims.ts`): `talk.say(text, seconds, weight)` queues one line at a time. Weight 0 answers a press,
   1 is news and waits its turn, 2 cuts in. `aims.ts` owns the clock and the four counts.
 - **Ring** (`ring()` in `index.ts`, `uRing` in `moss.ts`): light and movement running out through the moss. Use it with
   `heart.swell()` and a sound for every new action. A press that can do nothing still gets a small one (`shrug`).
-- **Sound** (`audio.ts`): every drip owns a note of one pentatonic scale, so the tune fills as drips are found.
+- **Sound** (`audio.ts`): every drip owns a note of one pentatonic scale, so the tune fills as drips are found. Two
+  channels meet in one limiter: the bed (air, leaves, rain, pad, bees) under, and what the player does over it. Single drops
+  patter in rain, thunder rolls far off nine seconds before each shower, a bell strikes at 12:00 and 18:00, and crickets and
+  an owl come with the night. To add an effect, add its name to `SoundName` and a line to `play`.
+- **Water** (`drips.ts`, `dew.ts`): pools are dark in the middle, thin at the rim, and carry a ring from each drop; dew is
+  clear in the middle and bright at the rim.
+- **Camera** (`view.ts`): `behindPanel` moves the picture aside for the kit's title and end panels, right in a wide view and
+  up in a tall one, so the player is never behind them. `resize()` frames a turned view at once, even while paused.
+- **Pace** (`pace.ts`): if frames stay slower than 38 a second it draws less: 62% of the moss, grass and leaves, two
+  samples for edges, shadows every other frame, then a further step. If that buys less than 5% it is taken back.
 - **Marker** (`hud.ts`): `{ at, kind, progress, strong }`.
 
 Reduced motion stops the cushion's wobble and the pulse of ripe spore caps, and dims the ring to a third; the game
@@ -128,26 +144,45 @@ tufts, grass, flowers and leaves at once; shadow and texture size are set when t
 
 ### Commands and results
 
+Everything below was run on the final source unless it says otherwise. Headless Chromium drew in software on a machine
+with no graphics card, on a stepped clock, with draw calls skipped between screenshots.
+
 | Check | Result |
 | --- | --- |
-| `npm ci`, `npm run build` | Source check clean (27 files), production build succeeds |
+| `npm ci`, `npm run build` | Source check clean (29 files), production build succeeds |
 | `npx tsc --noEmit` | No errors |
 | A day with no input | Ends by itself at 360 s with `won: true`, no aim met, no error |
-| A day at 5 frames a second | 365 s by the clock: the game makes up the time a slow machine loses |
-| A fast scripted player | All four aims, at 53, 88, 123 and 190 s |
-| Four slow scripted players, resting a third of the time and following the objective line | 4, 4, 4 and 3 aims met, between 104 and 302 s |
-| A player pressing at random | A full day, no error; in all of these, progress and score never fell and health stayed 1 |
-| Spores ripening in sun on the face | 0.026 a second with no stonecrop, 0.036 with one, 0.052 with two |
-| Harebells, ferns | Flowers set with Bloom not held; water rises by a fern far from any drip; the snail walks to a fern and sleeps |
-| Actions | Bloom, Plant, Puff and Shelter each answer on keyboard, including when they cannot act. Bloom and Puff on a simulated controller |
-| Touch | At 390x844, 320x568, 844x390 and 667x300: stick, look, Bloom, Puff, pause and resume |
-| Overlay, through a day at those sizes, 820x1180 and 1280x720 | No overlay pixel on a kit piece, no kit piece over another or off the view |
-| Design probe (`taste.mjs`, 320, 390, 1440) | 15 of 16. Left: the kit's card has both a border and a shadow |
+| A day of random presses, motion reduced | Ends at 360 s, no error. In both days progress and score never fell and health stayed 1 |
+| Play again, pause, quit to title | Play again starts from nothing; pause and quit reach their screens |
+| Touch | Stick moves the moss, Bloom sets buds, pause and resume work |
+| Controller (simulated) | Stick moves, right trigger blooms, Start pauses |
+| A phone turned while paused | Camera and overlay are framed for the new shape with no step of play |
+| Overlay | 78 looks through a day at 1280x720, 390x844, 844x390, 320x568, 667x300 and 820x1180: no overlay pixel on a kit piece or cut at an edge, no kit piece over another or off the view |
+| Sound, played into an offline context | Every bed and all 20 effects sound. Peaks run from 0.04 to 0.34, and reach 0.45 with every effect at once, so nothing clips |
+| Pace, on a made-up clock | A slow machine went from 25 to 33 frames a second and kept the cut; one held at 30 by its browser got its picture back |
+| Requests | None beyond the page's own files |
+| Design probe (`taste.mjs`, 390 and 1440) | 15 of 16. Left: the kit's card has both a border and a shadow |
 | Console | No page errors. One three.js notice about a shadow type the kit asks for |
 
-How these ran: headless Chromium on a machine with no graphics card, on a stepped clock, with draw calls skipped
-between screenshots. Screenshots were drawn in full and looked at: title, dawn, both kinds of weather, each plant
-grown, the snail under a fern, sunset, night and the end screen, and the phone sizes above.
+The probe could not finish on `dist/` itself: this machine draws a full frame in seconds and the probe's screenshot gave
+up after 30. It was run on a copy whose only difference is that the page stops drawing after three frames.
+
+Looked at on full-drawn screenshots, some taken before the last changes to the meadow and thatch: title and end at 960x540, 390x844 and 844x390; play at 1280x720 and 960x540 at dawn,
+in rain, after rain, in wind, on top of the wall at noon, in evening sun, at dusk and at night; and Low at 844x390.
+
+### What a frame costs
+
+| | Before this stage | Now |
+| --- | --- | --- |
+| Triangles at 3 s, High | 826,000 | 717,000 |
+| Triangles at 130 s, High, a wall half grown | 945,000 to 975,000 | 876,000 |
+| Draw calls at 130 s | 264 | 309 |
+| Time to draw in software at 3 s, both at once | 12.4 s | 12.5 s |
+| The same at 130 s | 15.1 s | 13.8 s |
+
+The times are means of three frames on a busy machine, so they only say that a frame costs about what it did.
+Low is 270,000 to 360,000 triangles with no post-processing. Grass, flowers and tree leaves are sorted into squares of
+ground so that what is out of view is not drawn, and far moss has fewer tufts.
 
 ### Better Interface review
 
@@ -155,28 +190,30 @@ grown, the snail under a fern, sunset, night and the end screen, and the phone s
 | --- | --- |
 | Accessibility | Checked: every cue has a shape or sound as well as a color, device-specific key names, reduced motion, 24 px targets or larger |
 | Layout | Checked in a browser at the sizes above |
-| Writing | Checked from source: each line names the button for the device in use and describes what really happens |
+| Writing | Checked from source: title, tagline, briefing, teaching lines and end screen are unchanged, plain and under the probe's budget |
 | Typography | Kit-owned. Sizes checked by the probe, wrapping on screenshots |
 | Colors | Menu text measured by the probe (4.5:1 or better). HUD text over the moving scene is not measured |
-| UI | Checked: marker states, hold progress, answers to presses, end screen |
+| UI | Checked: marker states, hold progress, answers to presses, title and end screens |
 
 Findings in this stage, all fixed unless noted:
 
-1. High, `src/game/index.ts` (`update`): on a machine under 20 frames a second a day ran far past 8 minutes. Lost time is now made up.
-2. Medium, `src/game/flowers.ts`, `moss.ts`: the player was lost among its own flowers. Flowers bow down around it and it is brighter.
-3. Medium, `src/game/index.ts` (`HOLD`), `flowers.ts`: white flowers behind the counters washed them out. Petals are less bright and the foot of the picture is darker.
-4. Medium, `src/game/tuning.ts`: a good player met every aim in the first third of the day. Creeping, blooming and the aims were retuned.
-5. Medium, `src/game/index.ts` (`endDay`): long result labels ran off the card at 667x300. Shortened.
-6. Medium, `src/game/talk.ts`: an answer to a press could be hidden by an older line. It now cuts in after two seconds.
-7. Low, `src/game/plants.ts`: planted ferns read as flat green shapes. Finer leaflets and a rib.
-8. Low, not fixed, `src/platform/shell.css`: the title card's border and shadow. The file is protected.
+1. High, `src/game/view.ts` (`update`): the title and end panels covered the player. The picture now moves beside or above them.
+2. High, `src/game/index.ts` (`resize`): a phone turned while paused kept the old framing and lost the overlay until play went on.
+3. Medium, `src/game/moss.ts` (`buildWall`): stone went soft close to. It has a second, finer grain with relief of its own.
+4. Medium, `src/game/garden.ts`, `drips.ts`: bark ran round trunks and roots instead of along them, and smeared.
+5. Medium, `src/game/drips.ts`, `dew.ts`: pools were flat grey discs and dew read as grey beads.
+6. Medium, `src/game/audio.ts`: effects sat under the pad. They now have their own, louder channel.
+7. Medium, `src/game/garden.ts` (`daisyMaterial`): daisies close to the camera stood behind the counters. They sink into the grass there.
+8. Low, `src/game/moss.ts` (`Heart`): the player faced away at rest and could be lost in moss. It is brighter and turns its eyes to the camera.
+9. Low, not fixed, `src/platform/shell.css`: the title card's border and shadow. The file is protected.
 
 ### Limitations
 
-- Not run on a real graphics card, phone or controller, so 30 frames a second is a target, not a measurement. A frame
-  at High was 0.67 to 0.86 million triangles in 150 to 210 draw calls, about what it was before this stage.
-- Sound was measured as present, not listened to. No screen reader, browser zoom or Safari check was done.
-- At 667x300 the end screen can be a little taller than the view after a full day, and then scrolls.
+- Not run on a real graphics card, phone or controller, so 30 frames a second is a target, not a measurement. What stands
+  behind it is the table above, the kit's own cut in resolution, and `pace.ts`.
+- Sound was measured, not listened to. No screen reader or browser zoom check was done, and no
+  browser but Chromium was run.
+- At 667x300, and on a wide view about 540 tall, the end screen can be taller than the view after a full day, and then scrolls.
 - `index.html` is protected and has only a default title. The committed `dist/index.html` is the build's output
   with the title, description, favicon, `og:title` and `og:image` added to its head afterwards; `npm run build`
   writes it without them. The `og:image` is a drawing held in the page as a `data:` address, because no asset file

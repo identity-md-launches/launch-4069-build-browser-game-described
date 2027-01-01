@@ -95,15 +95,78 @@ export function dressedTexture(kit: Kit, seed: number): THREE.CanvasTexture {
   });
 }
 
-/** Bark: long ridges with dark cracks between them. */
+/** Bark: plates and long cracks that run up the page, greener in the shelter of the cracks. */
 export function barkTexture(kit: Kit, seed: number): THREE.CanvasTexture {
   const bend = new Noise(256, 4, 4, seed);
-  const ridge = new Noise(256, 16, 3, seed + 1);
-  return paint(kit, 256, 256, true, true, (x, y, c) => {
-    const w = x + (bend.at(x, y) - 0.5) * 0.12;
-    const s = 0.2 + smooth(0.32, 0.66, ridge.at(w, y * 0.25)) * 0.55 + (bend.at(x * 4, y * 4) - 0.5) * 0.2;
-    c[0] = clamp(s * 0.92, 0, 1); c[1] = clamp(s * 0.8, 0, 1); c[2] = clamp(s * 0.64, 0, 1);
+  const ridge = new Noise(256, 12, 3, seed + 1);
+  const fine = new Noise(256, 48, 2, seed + 2);
+  return paint(kit, 512, 512, true, true, (x, y, c) => {
+    const w = x + (bend.at(x, y) - 0.5) * 0.16;
+    const split = Math.abs(ridge.at(w, y * 0.25) - 0.5) * 2;
+    const cross = Math.abs(ridge.at(w * 0.5 + 0.3, y) - 0.5) * 2;
+    const plate = smooth(0.02, 0.3, split) * mix(0.62, 1, smooth(0.01, 0.12, cross));
+    const grit = fine.at(x, y * 0.5);
+    const s = 0.1 + plate * (0.36 + bend.at(x + 0.4, y) * 0.28) + (grit - 0.5) * 0.3 * (0.4 + plate);
+    const damp = smooth(0.55, 0.72, bend.at(x * 2, y + 0.2)) * 0.4;
+    c[0] = clamp(s * mix(0.98, 0.66, damp), 0, 1); c[1] = clamp(s * mix(0.86, 0.84, damp), 0, 1); c[2] = clamp(s * mix(0.7, 0.46, damp), 0, 1);
   });
+}
+
+/** Thatch: straws lying down the slope in courses, each course in the shade of the one above. */
+export function thatchTexture(kit: Kit, seed: number): THREE.CanvasTexture {
+  const straw = new Noise(256, 64, 2, seed);
+  const age = new Noise(256, 4, 4, seed + 1);
+  return paint(kit, 256, 256, true, true, (x, y, c) => {
+    const ragged = y * 4 + (straw.at(x, 0.3) - 0.5) * 0.5;
+    const down = ragged - Math.floor(ragged);
+    const s = (0.4 + straw.at(x, y * 0.06) * 0.75) * mix(0.55, 1, smooth(0, 0.3, down)) * (0.75 + age.at(x, y) * 0.5);
+    const old = smooth(0.5, 0.75, age.at(x + 0.3, y));
+    c[0] = clamp(s * mix(0.86, 0.6, old), 0, 1); c[1] = clamp(s * mix(0.72, 0.58, old), 0, 1); c[2] = clamp(s * mix(0.46, 0.44, old), 0, 1);
+  });
+}
+
+/** Turns the sheet on a tube so that what runs up the page runs along the tube, `along` and `around` times. */
+export function wrapAlong(tube: THREE.BufferGeometry, along: number, around: number): THREE.BufferGeometry {
+  const uv = tube.attributes.uv;
+  for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getY(i) * around, uv.getX(i) * along);
+  return tube;
+}
+
+/** A soft dark patch for under something that stands on the stone or the grass. It lies flat, facing +y. */
+export function shadePatch(kit: Kit, radius: number, dark = 0.55): THREE.Mesh {
+  const canvas = kit.canvas2d(64, 64);
+  const ctx = context(canvas);
+  const glow = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+  glow.addColorStop(0, `rgba(6, 9, 4, ${dark})`);
+  glow.addColorStop(0.55, `rgba(6, 9, 4, ${dark * 0.5})`);
+  glow.addColorStop(1, 'rgba(6, 9, 4, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 64, 64);
+  const material = new THREE.MeshBasicMaterial({ map: finish(canvas, false, true), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  const patch = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2).rotateX(-Math.PI / 2), material);
+  patch.renderOrder = 2;
+  return patch;
+}
+
+/** Soft cloudy white on a clear ground that fades out at every edge, for mist. */
+export function mistTexture(kit: Kit): THREE.CanvasTexture {
+  const size = 128;
+  const noise = new Noise(128, 4, 4, 303);
+  const canvas = kit.canvas2d(size, size);
+  const ctx = context(canvas);
+  const image = ctx.createImageData(size, size);
+  for (let j = 0; j < size; j += 1) {
+    for (let i = 0; i < size; i += 1) {
+      const x = (i + 0.5) / size;
+      const y = (j + 0.5) / size;
+      const edge = smooth(0, 0.35, x) * smooth(1, 0.65, x) * smooth(0, 0.5, y) * smooth(1, 0.72, y);
+      const k = (j * size + i) * 4;
+      image.data[k] = 255; image.data[k + 1] = 255; image.data[k + 2] = 255;
+      image.data[k + 3] = clamp(edge * smooth(0.25, 0.75, noise.at(x, y)) * 255, 0, 255);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return finish(canvas, false, false);
 }
 
 /** Leafy mottling for trees and hedges seen from a way off. */
@@ -142,9 +205,10 @@ export function meadowTexture(kit: Kit): THREE.CanvasTexture {
     const f = fine.at(x, y);
     const earth = smooth(0.68, 0.84, p + (f - 0.5) * 0.15);
     const s = 0.55 + f * 0.8;
-    c[0] = clamp(mix(0.27, 0.4, earth) * s, 0, 1);
-    c[1] = clamp(mix(0.46, 0.36, earth) * s, 0, 1);
-    c[2] = clamp(mix(0.15, 0.22, earth) * s, 0, 1);
+    const dry = smooth(0.4, 0.62, patch.at(x * 2 + 0.3, y * 2)) * 0.55;
+    c[0] = clamp(mix(mix(0.3, 0.5, dry), 0.42, earth) * s, 0, 1);
+    c[1] = clamp(mix(mix(0.42, 0.46, dry), 0.36, earth) * s, 0, 1);
+    c[2] = clamp(mix(mix(0.15, 0.2, dry), 0.23, earth) * s, 0, 1);
   });
 }
 

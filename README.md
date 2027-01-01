@@ -9,7 +9,7 @@ One kit serves every kind of game. The brief of each job says which kind it is b
 creator described) and with that how long a run is, how it ends and what it is scored on.
 
 The game here is Moss: one day, dawn to dusk, as a patch of moss on an old stone wall. How it is
-designed and what was checked is in [DESIGN.md](DESIGN.md).
+designed and what was checked, with results and limitations, is in [DESIGN.md](DESIGN.md).
 
 ## Run it
 

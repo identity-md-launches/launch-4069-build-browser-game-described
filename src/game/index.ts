@@ -21,6 +21,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { Game, GameDefinition, InputState, Kit } from '../platform/kit/types';
 import { Aims, type AimId } from './aims';
+import { Air, lowFog } from './air';
 import { createSound } from './audio';
 import { Dew } from './dew';
 import { Drips } from './drips';
@@ -32,6 +33,7 @@ import { Overlay, type Marker } from './hud';
 import { Life } from './life';
 import { buildWall, Carpet, Heart, plantFerns, type Living } from './moss';
 import { clamp, ease, smooth } from './noise';
+import { Pace } from './pace';
 import { Particles } from './particles';
 import { kindAt, Plants, type Plant } from './plants';
 import { Robin, type Perch } from './robin';
@@ -42,7 +44,7 @@ import { Spores } from './spores';
 import { alongAt, normalAt, V_PLAY } from './stonework';
 import { Talk } from './talk';
 import { grainTexture } from './textures';
-import { AIMS, CREEP, DAY, DEW, DRIPS, FLOWERS, PLANTS, SCORE, SEEDS, SHOWERS, SNAIL, SPORES, START, U_PLAY, V_LOW, WATER, type PlantKind } from './tuning';
+import { AIMS, CREEP, DAWN, DAY, DEW, DRIPS, DUSK, FLOWERS, PLANTS, SCORE, SEEDS, SHOWERS, SNAIL, SPORES, START, U_PLAY, V_LOW, WATER, type PlantKind } from './tuning';
 import { View } from './view';
 
 // A glint of sun off wet stone can be thousands of times brighter than the sky.
@@ -61,7 +63,15 @@ const PLANT_WORDS: Record<PlantKind, { name: string; up: string; grown: string }
   stonecrop: { name: 'stonecrop', up: 'Stonecrop takes root.', grown: 'The stonecrop is out. Your spores ripen faster now.' },
 };
 
+/** What is heard from across the fields, in order: thunder before each shower, and the bell at noon and at six. */
+const atHour = (hour: number): number => ((hour - DAWN) / (DUSK - DAWN)) * DAY;
+const PEALS: ReadonlyArray<{ at: number; name: 'bell' | 'thunder' }> = [
+  ...SHOWERS.map(([from]) => ({ at: from - 9, name: 'thunder' as const })),
+  ...[12, 18].map((hour) => ({ at: atHour(hour), name: 'bell' as const })),
+].sort((a, b) => a.at - b.at);
+
 function setup(kit: Kit): Game {
+  lowFog();
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 700);
   kit.renderer.toneMappingExposure = 1.02;
@@ -81,6 +91,7 @@ function setup(kit: Kit): Game {
   const carpet = new Carpet(kit, scene, living, growth);
   plantFerns(kit, scene);
   const garden = buildGarden(kit, scene);
+  const air = new Air(kit, scene);
   const particles = new Particles(scene, 1200);
   const flowers = new Flowers(kit, scene, growth, living);
   const heart = new Heart(kit, scene);
@@ -93,6 +104,7 @@ function setup(kit: Kit): Game {
   const sound = createSound(kit);
   const overlay = new Overlay(kit);
   const view = new View(camera);
+  const pace = new Pace();
   const talk = new Talk(kit.hud);
   const aims = new Aims(kit.hud);
 
@@ -112,12 +124,15 @@ function setup(kit: Kit): Game {
   let wasRaining = false;
   let showers = 0;
   let windSeeds = 0;
+  let peals = 0;
+  let nextPeal = PEALS[0].at;
   let planted = 0;
   const kinds = new Set<PlantKind>();
   let wandered = 0;
   let playing = false;
   let ended = false;
   let idleClock = 0;
+  let stillFor = 0;
   let goalText = '';
   let lastFrame = -1;
   /** Things that are only said once a day. */
@@ -126,6 +141,8 @@ function setup(kit: Kit): Game {
   const across = new THREE.Vector3();
   const facing = new THREE.Vector3();
   const size = new THREE.Vector2();
+  /** What the overlay last showed, to draw again if the view turns while the day is paused. */
+  let shown: readonly Marker[] = [];
   const snailMark: Marker = { at: new THREE.Vector3(), kind: 'snail', progress: 0, strong: true };
   const seedMark: Marker = { at: new THREE.Vector3(), kind: 'seed', progress: 0, strong: true };
 
@@ -188,6 +205,8 @@ function setup(kit: Kit): Game {
     planted = 0;
     kinds.clear();
     windSeeds = 0;
+    peals = 0;
+    nextPeal = PEALS[0].at;
     showers = 0;
     wasRaining = false;
     du = 0;
@@ -226,7 +245,7 @@ function setup(kit: Kit): Game {
   /** Everything that lives whether or not a day is being played. */
   const alive = (dt: number, speed: number) => {
     living.uTime.value += dt;
-    carpet.update(dt, kit.quality);
+    carpet.update(dt, kit.quality, camera.position, pace.share);
     living.uWet.value = ease(living.uWet.value, sky.rain, sky.rain > living.uWet.value ? 0.6 : 0.09, dt);
     growth.update(dt, sky.rain);
     if (sky.rain > 0.35) flowers.water(dt);
@@ -246,7 +265,11 @@ function setup(kit: Kit): Game {
     facing.set(across.x, across.y, across.z).cross(alongAt(u, heading)).normalize();
     heading.multiplyScalar(du).addScaledVector(facing, dv).addScaledVector(across, 0.25).normalize();
     heart.ripen(spores.ripe);
-    heart.update(dt, u, v, heading, speed, kit.reducedMotion);
+    // Left alone for a little, it turns its eyes to whoever is looking.
+    stillFor = speed > 0.05 ? 0 : stillFor + dt;
+    const resting = stillFor > 2.5;
+    if (resting) heading.copy(camera.position).sub(heart.group.position).normalize().setY(heading.y * 0.2 - 0.75).normalize();
+    heart.update(dt, u, v, heading, speed, kit.reducedMotion, resting);
     heart.group.updateMatrixWorld();
     living.uHeart.value.set(heart.group.position.x, heart.group.position.y, heart.group.position.z, 1.7);
     spreadRing(dt);
@@ -258,12 +281,14 @@ function setup(kit: Kit): Game {
     const sun = (1 - sky.rain) * (1 - sky.cloud * 0.85) * (1 - sky.night) * smooth(-0.06, 0.1, day);
     spores.update(dt, sun * (v > PLANTS.high ? SPORES.onTop : 1), 1 + plants.count('stonecrop') * PLANTS.ripen);
     life.update(dt, day, sky.rain, sky.night, u, v, camera.position, plants.list, leaveSeed);
-    garden.update(dt, sky.night, 0.7 + sky.cloud * 0.9 + sky.gust * 1.5, kit.quality);
+    garden.update(dt, sky.night, 0.7 + sky.cloud * 0.9 + sky.gust * 1.5, kit.quality, pace.share);
+    air.update(dt, { thick: sky.mist, gust: sky.gust, rain: sky.rain, night: sky.night, day, tint: sky.horizon, quality: kit.quality }, camera.position);
     if (sky.gust > 0.1 && Math.random() < dt * 26 * sky.gust) {
       // Chaff and down blowing along the wall.
       particles.emit({ x: camera.position.x - 9 + Math.random() * 12, y: camera.position.y + (Math.random() - 0.4) * 6, z: camera.position.z - 2 - Math.random() * 6, vx: 4 + Math.random() * 2, vy: (Math.random() - 0.4) * 0.8, vz: -0.3, life: 2.6, size: 0.07, r: 0.9, g: 0.85, b: 0.62, lift: (Math.random() - 0.5) * 0.5 });
     }
-    sound.update(dt, { day, rain: sky.rain, night: sky.night, fullness: drips.awake / DRIPS.length, spreading, gust: sky.gust });
+    const bee = life.nearestBee ? hear(life.nearestBee) : null;
+    sound.update(dt, { day, rain: sky.rain, night: sky.night, fullness: drips.awake / DRIPS.length, spreading, gust: sky.gust, bee: bee ? bee.near : 0, beeSide: bee ? bee.side : 0 });
     kit.renderer.getDrawingBufferSize(size);
     particles.update(dt, size.y, camera.fov);
   };
@@ -281,17 +306,26 @@ function setup(kit: Kit): Game {
     day = 0.1;
     view.reset(0.75);
     view.distance = 7;
+    view.behindPanel = true;
     view.update(0, u, v, 0, true);
+    heart.face(heading.copy(camera.position).setY(-2));
+    stillFor = 9;
   };
 
   // ---- drawing, with a soft glow on what is bright ---------------------------
   let composer: EffectComposer | null = null;
   let drawnAt = '';
+  let drawn = 0;
   const render = (renderer: THREE.WebGLRenderer) => {
+    pace.frame(performance.now() / 1000);
+    drawn += 1;
+    renderer.shadowMap.autoUpdate = !pace.slowShadows;
+    if (pace.slowShadows && drawn % 2 === 0) renderer.shadowMap.needsUpdate = true;
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(size);
+    const samples = pace.samples(kit.quality);
     if (!composer) {
-      composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 2 }));
+      composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples }));
       composer.setPixelRatio(1);
       composer.addPass(new RenderPass(scene, camera));
       composer.addPass(new ShaderPass(HOLD));
@@ -300,6 +334,7 @@ function setup(kit: Kit): Game {
     }
     const key = `${size.x}x${size.y}`;
     if (key !== drawnAt) { drawnAt = key; composer.setSize(size.x, size.y); }
+    for (const target of [composer.renderTarget1, composer.renderTarget2]) if (target.samples !== samples) { target.samples = samples; target.dispose(); }
     composer.render();
   };
 
@@ -334,6 +369,8 @@ function setup(kit: Kit): Game {
     score = Math.max(score, count());
     sound.hum(0);
     overlay.clear();
+    view.behindPanel = true;
+    view.rise = 0.45;
     const bits: string[] = [];
     if (snail.mood === 'napping') bits.push('the snail is asleep');
     if (flowers.opened > 0) bits.push('the flowers have folded');
@@ -375,7 +412,7 @@ function setup(kit: Kit): Game {
     if (d.drunk < 1) return;
     drips.wake(by);
     heart.swell(1);
-    ring(0.3, 0.85, 1, 1.3);
+    ring(0.24, 0.72, 0.9, 1);
     sound.play('wake');
     particles.burst(d.pool.x, d.pool.y + 0.3, d.pool.z, 40, 1.9, 1.6, 0.06, 0.7, 1, 0.75, -0.6);
     const left = DRIPS.length - drips.awake;
@@ -532,6 +569,7 @@ function setup(kit: Kit): Game {
     }
 
     // The turns of the day.
+    if (time > nextPeal && peals < PEALS.length) { sound.play(PEALS[peals].name); peals += 1; nextPeal = peals < PEALS.length ? PEALS[peals].at : Infinity; }
     if (raining && !wasRaining) {
       sound.play('rain');
       talk.say(`Rain. ${word(input, 'Hold Bloom', 'Hold the left mouse button or F', 'Hold the right trigger')} and move to open tiny flowers.`, 6, 2);
@@ -576,7 +614,8 @@ function setup(kit: Kit): Game {
     snailMark.at.y += 0.7;
     snailMark.progress = shelterFor;
     snailMark.strong = snail.mood === 'wanting' || close;
-    overlay.draw(day, snail.mood === 'napping' ? marks : [snailMark, ...marks], camera);
+    shown = snail.mood === 'napping' ? marks : [snailMark, ...marks];
+    overlay.draw(day, shown, camera);
   };
 
   const game: Game = {
@@ -600,12 +639,17 @@ function setup(kit: Kit): Game {
       lastFrame = -1;
       ringAge = 9;
       playing = true;
+      pace.again();
       living.uWet.value = 0;
       growth.spread(u, v, 1.5);
       for (let i = 0; i < 60; i += 1) growth.update(0.05, 0);
       view.distance = 7.4;
+      view.behindPanel = false;
+      view.rise = 0.41;
       view.reset(0.5);
       view.update(0, u, v, 0, true);
+      heart.face(heading.copy(camera.position).setY(-2));
+      stillFor = 9;
       talk.say(`First light. ${AIMS.drips} drips, ${AIMS.flowers} flowers, ${AIMS.plants} kinds of plant and ${AIMS.snail} sleeps for the snail would make a good day. None of it is a must.`, 7);
     },
     update(dt: number, input: InputState) {
@@ -621,7 +665,16 @@ function setup(kit: Kit): Game {
       score = Math.max(score, count());
       if (time >= DAY) endDay();
     },
+    /** The view turned or changed shape: frame it for the new shape at once, even while paused. */
+    resize() {
+      view.update(0, u, v, 0, true);
+      camera.updateMatrixWorld();
+      if (playing) overlay.draw(day, shown, camera);
+    },
     idle(dt: number) {
+      // Reached from the end of a day, or by leaving one half played.
+      playing = false;
+      view.behindPanel = true;
       idleClock += dt;
       spreading = 0;
       du = 0;

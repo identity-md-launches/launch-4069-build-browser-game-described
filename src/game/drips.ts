@@ -8,8 +8,36 @@ import { ease, smooth } from './noise';
 import type { Particles } from './particles';
 import { stand, tint } from './shapes';
 import { alongAt, outAt, pointAt, reliefAt } from './stonework';
-import { barkTexture, grainTexture } from './textures';
+import { barkTexture, grainTexture, wrapAlong } from './textures';
 import { DRIPS, type DripPlace } from './tuning';
+
+/** The ripple on a pool: x is how long ago a drop fell, 0 to 1, y how hard it rains, z a clock. */
+interface Ripple { value: THREE.Vector3 }
+
+// Dark and clear in the middle, pale and thin at the rim, with rings running out from each drop.
+function poolMaterial(base: THREE.MeshPhysicalMaterial, ripple: Ripple): THREE.MeshPhysicalMaterial {
+  const material = base.clone();
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRipple = ripple;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPool;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPool = position.xz / vec2(0.504, 0.357);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPool;\nuniform vec3 uRipple;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float rim = length(vPool);
+diffuseColor.rgb = mix(vec3(0.012, 0.034, 0.03), vec3(0.1, 0.15, 0.11), smoothstep(0.55, 1.0, rim));
+diffuseColor.a = mix(0.94, 0.45, smoothstep(0.7, 1.0, rim));`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+float front = uRipple.x * 1.25;
+float waves = sin((rim - front) * 30.0) * exp(-abs(rim - front) * 5.0) * (1.0 - uRipple.x) * step(rim, front + 0.25);
+float stir = sin(vPool.x * 9.0 + uRipple.z * 1.7) * sin(vPool.y * 11.0 - uRipple.z * 1.3) * 0.12;
+float patter = sin(vPool.x * 31.0 + uRipple.z * 13.0) * sin(vPool.y * 29.0 - uRipple.z * 11.0) * uRipple.y * 0.45;
+float lift = (waves * 0.8 + stir + patter) * 0.02;
+normal = perturbNormalArb(-vViewPosition, normal, vec2(dFdx(lift), dFdy(lift)), faceDirection);`);
+  };
+  return material;
+}
 
 const GRAVITY = 13;
 
@@ -24,6 +52,7 @@ interface Drip {
   fall: number;
   timer: number;
   ringAge: number;
+  ripple: Ripple;
   /** 0 to 1: how much of the first drink has been taken. */
   drunk: number;
   awake: boolean;
@@ -40,6 +69,7 @@ export class Drips {
     const root = new THREE.MeshStandardMaterial({ map: barkTexture(kit, 62), bumpMap: grain, bumpScale: 1.5, roughness: 0.9 });
     const lime = new THREE.MeshStandardMaterial({ color: 0xb9b19a, roughness: 0.5, bumpMap: grain, bumpScale: 1.5 });
     const water = new THREE.MeshPhysicalMaterial({ color: 0x5f7f86, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.2, transparent: true, opacity: 0.8, envMapIntensity: 2.2, bumpMap: grain, bumpScale: 0.15 });
+    const still = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05, transparent: true, envMapIntensity: 2.2, bumpMap: grain, bumpScale: 0.08 });
     const along = new THREE.Vector3();
     const out = new THREE.Vector3();
     const upward = new THREE.Vector3(0, 1, 0);
@@ -66,7 +96,7 @@ export class Drips {
           const from = mouth.clone().addScaledVector(along, s * 0.34).addScaledVector(out, -0.3).add(new THREE.Vector3(0, 0.35 + Math.abs(s) * 0.2, 0));
           const to = i === 1 ? reach.clone() : reach.clone().addScaledVector(along, s * 0.4).addScaledVector(out, -0.12).add(new THREE.Vector3(0, -0.25 - i * 0.12, 0));
           const middle = from.clone().lerp(to, 0.45).addScaledVector(out, 0.35).add(new THREE.Vector3(0, 0.25, 0));
-          source.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(from, middle, to), 14, 0.06 - i * 0.007, 7), root));
+          source.add(new THREE.Mesh(wrapAlong(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(from, middle, to), 18, 0.065 - i * 0.007, 8), 2, 1), root));
         }
       } else {
         // A crack with a lip of lime the water has been building for a hundred years.
@@ -80,7 +110,8 @@ export class Drips {
       source.traverse((o) => { o.castShadow = true; o.receiveShadow = true; });
       scene.add(source);
 
-      const surface = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 10).scale(1.2, 0.14, 0.85), water);
+      const ripple: Ripple = { value: new THREE.Vector3(1, 0, Math.random() * 9) };
+      const surface = new THREE.Mesh(new THREE.SphereGeometry(0.42, 32, 12).scale(1.2, 0.14, 0.85), poolMaterial(still, ripple));
       surface.position.copy(pool);
       stand(surface.quaternion, upward, out);
       surface.receiveShadow = true;
@@ -93,7 +124,7 @@ export class Drips {
       const ring = new THREE.Mesh(tint(new THREE.TorusGeometry(0.2, 0.012, 6, 28).rotateX(Math.PI / 2), 0xffffff), ringMaterial);
       ring.position.copy(pool).setY(pool.y + 0.055);
       scene.add(ring);
-      this.list.push({ place, mouth: reach, pool, water: surface, ring, ringMaterial, drop, fall: -1, timer: Math.random() * 2, ringAge: 1, drunk: 0, awake: false, bloomed: 0 });
+      this.list.push({ place, mouth: reach, pool, water: surface, ring, ringMaterial, drop, fall: -1, timer: Math.random() * 2, ringAge: 1, ripple, drunk: 0, awake: false, bloomed: 0 });
     }
   }
 
@@ -150,6 +181,7 @@ export class Drips {
           }
         }
       }
+      d.ripple.value.set(d.ringAge, rain, d.ripple.value.z + dt);
       if (d.ringAge < 1) {
         d.ringAge = Math.min(1, d.ringAge + dt * 1.5);
         d.ring.scale.set(0.3 + d.ringAge * 1.5, 1, 0.3 + d.ringAge * 1.2);

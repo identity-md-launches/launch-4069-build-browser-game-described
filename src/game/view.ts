@@ -18,6 +18,13 @@ export class View {
   private lead = 1;
   private quiet = 9;
   private near = 7.4;
+  /** How far the picture is moved aside for a menu, and how far it should be: shares of the view, right and up. */
+  private asideX = 0;
+  private asideY = 0;
+  /** True while one of the kit's panels stands over the view. */
+  behindPanel = false;
+  /** How far up the picture moves for a panel in a tall view: further for the end panel, which is the taller. */
+  rise = 0.41;
   private at = new THREE.Vector3();
   private n = new THREE.Vector3();
   private along = new THREE.Vector3();
@@ -52,7 +59,8 @@ export class View {
     alongAt(u, this.along);
     outAt(u, this.out);
     // A tall narrow view stands further back, so as much of the wall shows across it.
-    const wanted = this.distance * (this.camera.aspect < 0.8 ? 1.3 : 1);
+    const tall = this.camera.aspect < 0.8;
+    const wanted = this.distance * (tall ? 1.3 : 1);
     this.near = snap ? wanted : ease(this.near, wanted, 1.5, dt);
     const pitch = clamp(0.1 + this.over * 0.42 + this.tilt, -0.45, 1.25);
     const flat = Math.cos(pitch) * this.near;
@@ -64,5 +72,14 @@ export class View {
     this.look.copy(this.focus).addScaledVector(this.along, Math.sin(this.yaw) * 1.5 * Math.min(1, this.camera.aspect * 0.7));
     this.look.y += 0.55 - this.over * 0.2;
     this.camera.lookAt(this.look);
+
+    // The title and end panels stand on the left of a wide view and across the middle of a tall one.
+    // The picture moves to where there is room beside them, and back to the middle for play.
+    const toX = this.behindPanel && !tall ? 0.2 : 0;
+    const toY = this.behindPanel && tall ? this.rise : 0;
+    this.asideX = snap ? toX : ease(this.asideX, toX, 1.1, dt);
+    this.asideY = snap ? toY : ease(this.asideY, toY, 1.1, dt);
+    const a = this.camera.aspect;
+    this.camera.setViewOffset(a, 1, -this.asideX * a, this.asideY, a, 1);
   }
 }

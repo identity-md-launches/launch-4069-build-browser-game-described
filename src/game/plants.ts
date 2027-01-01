@@ -10,7 +10,7 @@ import { frond } from './moss';
 import type { Particles } from './particles';
 import { leaf, Mesher, spike, stand } from './shapes';
 import { alongAt, pointAt, reliefAt, slopeAt, V_PLAY } from './stonework';
-import { grainTexture } from './textures';
+import { grainTexture, shadePatch } from './textures';
 import { DRIPS, PLANTS, U_PLAY, type PlantKind } from './tuning';
 
 export interface Plant { kind: PlantKind; u: number; v: number; at: THREE.Vector3; group: THREE.Group; age: number; size: number; grown: boolean; sowIn: number; sown: number; stir: number; rest: THREE.Quaternion }
@@ -160,7 +160,7 @@ export class Plants {
       const mesh = new THREE.Mesh(this.shapes.fern, this.material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      group.add(mesh);
+      group.add(mesh, shadePatch(kit, 0.7, 0.55));
       group.visible = false;
       this.scene.add(group);
       this.spare.push({ group, mesh });

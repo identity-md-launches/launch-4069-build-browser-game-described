@@ -2,6 +2,7 @@
 // rainbow after the last shower, then the moon and the first stars.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
+import { CLEAR, THICK } from './air';
 import { clamp, mix, smooth } from './noise';
 import { DAY, GATHER, GUSTS, SHOWERS } from './tuning';
 
@@ -15,8 +16,8 @@ const HOURS: readonly Hour[] = [
   { t: 0.55, zenith: 0x4488d2, horizon: 0xdbe8ea, sun: 0xfff2dc, power: 3.3, ground: 0x5c5f40, fill: 0.9 },
   { t: 0.78, zenith: 0x5a8ac2, horizon: 0xf8dcae, sun: 0xffce86, power: 4.2, ground: 0x6a5e3c, fill: 1.05 },
   { t: 0.9, zenith: 0x5a6aa8, horizon: 0xf8a469, sun: 0xffa052, power: 4.2, ground: 0x5a4a38, fill: 0.85 },
-  { t: 0.96, zenith: 0x3c4a80, horizon: 0xd67f76, sun: 0xff7a48, power: 0.0, ground: 0x46424a, fill: 1.15 },
-  { t: 1.0, zenith: 0x1c2852, horizon: 0x6d668e, sun: 0xa8bcf0, power: 1.5, ground: 0x2f3648, fill: 1.1 },
+  { t: 0.96, zenith: 0x3c4a80, horizon: 0xd67f76, sun: 0xff7a48, power: 0.0, ground: 0x54505c, fill: 1.6 },
+  { t: 1.0, zenith: 0x1c2852, horizon: 0x6d668e, sun: 0xa8bcf0, power: 1.5, ground: 0x343c52, fill: 1.3 },
 ];
 
 const DOME_VERTEX = `
@@ -129,6 +130,14 @@ export function cloudAt(seconds: number): number {
   return cloud;
 }
 
+/** How much mist there is, 0 to 1: it lifts after dawn, steams off the stone after a shower and gathers at dusk. */
+export function mistAt(seconds: number): number {
+  const day = seconds / DAY;
+  let mist = Math.max(smooth(0.17, 0.02, day), smooth(0.9, 0.99, day) * 0.7, rainAt(seconds) * 0.8);
+  for (const [, to] of SHOWERS) mist = Math.max(mist, smooth(to - 8, to + 2, seconds) * smooth(to + 34, to + 5, seconds) * 0.7);
+  return mist;
+}
+
 /** How hard the wind blows along the wall, 0 to 1. */
 export function gustAt(seconds: number): number {
   let gust = 0;
@@ -142,6 +151,7 @@ export class Sky {
   cloud = 0;
   gust = 0;
   night = 0;
+  mist = 0;
   private zenith = new THREE.Color();
   private sunColour = new THREE.Color();
   private ground = new THREE.Color();
@@ -163,7 +173,7 @@ export class Sky {
     this.dome.frustumCulled = false;
     this.dome.renderOrder = 1; // after everything solid, so clouds are only worked out where sky shows
     scene.add(this.dome);
-    scene.fog = new THREE.FogExp2(0xffffff, 0.0075);
+    scene.fog = new THREE.FogExp2(0xffffff, CLEAR);
 
     this.sun = new THREE.DirectionalLight(0xffffff, 3);
     this.sun.castShadow = true;
@@ -242,6 +252,7 @@ export class Sky {
     this.rain = rainAt(day * DAY);
     this.cloud = cloudAt(day * DAY);
     this.gust = gustAt(day * DAY);
+    this.mist = mistAt(day * DAY);
     this.night = smooth(0.945, 1, day);
     const dull = this.cloud * 0.8;
     this.grey.setRGB(0.36, 0.41, 0.47).multiplyScalar(1 - this.night * 0.7);
@@ -268,7 +279,7 @@ export class Sky {
     this.scene.environmentIntensity = mix(0.36, 0.14, this.night) * (1 - this.cloud * 0.25);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.horizon);
-      this.scene.fog.density = mix(0.0075, 0.013, Math.max(this.rain, smooth(0.16, 0, day) * 0.8));
+      this.scene.fog.density = mix(CLEAR, THICK, this.mist);
     }
 
     this.uniforms.uCloud.value = this.cloud;

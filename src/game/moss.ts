@@ -4,10 +4,10 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import type { Growth } from './growth';
-import { ease, makeRng, Noise } from './noise';
+import { ease, makeRng, Noise, smooth } from './noise';
 import { leaf, Mesher, spike, stand, tint } from './shapes';
 import { alongAt, HALF_U, pointAt, RELIEF_U, RELIEF_V, reliefAt, rideAt, slopeAt, stoneAt, V_END, V_PLAY, type StonePoint } from './stonework';
-import { grainTexture, wallMaps } from './textures';
+import { grainTexture, shadePatch, wallMaps } from './textures';
 import { DRIPS, U_PLAY, V_LOW } from './tuning';
 
 /** Values shared by the shaders of everything that grows on the wall. */
@@ -67,7 +67,8 @@ uniform sampler2D uGrow;
 uniform sampler2D uFuzz;
 uniform float uWet;
 varying vec3 vRock;
-varying vec3 vRockFace;`)
+varying vec3 vRockFace;
+float gritAt(vec3 p, vec3 weight) { return texture2D(uFuzz, p.yz).r * weight.x + texture2D(uFuzz, p.xz).r * weight.y + texture2D(uFuzz, p.xy).r * weight.z; }`)
       .replace('#include <map_fragment>', `
 vec3 rockFace = normalize(vRockFace);
 vec3 flatFace = normalize(mix(normalize(vec3(-vRock.x, 0.0, 30.0 - vRock.z)), vec3(0.0, 1.0, 0.0), smoothstep(9.1, 9.9, vRock.y)));
@@ -75,8 +76,12 @@ float steep = smoothstep(0.12, 0.5, 1.0 - dot(rockFace, flatFace));
 diffuseColor *= texture2D(map, vMapUv, steep * 4.0);
 vec3 weight = pow(abs(rockFace), vec3(3.0));
 weight /= weight.x + weight.y + weight.z;
-float grit = texture2D(uFuzz, vRock.yz * 0.45).r * weight.x + texture2D(uFuzz, vRock.xz * 0.45).r * weight.y + texture2D(uFuzz, vRock.xy * 0.45).r * weight.z;
-diffuseColor.rgb *= mix(1.0, 0.45 + grit * 1.1, 0.35 + steep * 0.65);
+float grit = gritAt(vRock * 0.45, weight);
+// Close to, a second and finer grain with pits in it, so the stone never goes soft.
+float closeTo = 1.0 - smoothstep(7.0, 20.0, length(vViewPosition));
+float fine = gritAt(vRock * 1.15 + 0.37, weight);
+float pits = smoothstep(0.36, 0.2, fine);
+diffuseColor.rgb *= mix(1.0, 0.45 + grit * 1.1, 0.35 + steep * 0.65) * mix(1.0, (0.62 + fine * 0.78) * (1.0 - pits * 0.28), closeTo);
 vec4 grown = texture2D(uGrow, vMapUv);
 float fuzz = texture2D(uFuzz, vMapUv * vec2(38.0, 14.0)).r;
 float mossy = smoothstep(0.22, 0.62, grown.r + (fuzz - 0.5) * 0.45);
@@ -85,7 +90,10 @@ diffuseColor.rgb = mix(diffuseColor.rgb, felt, mossy);
 float soaked = clamp(max(grown.g, uWet * 0.75), 0.0, 1.0) * (1.0 - mossy);
 diffuseColor.rgb *= 1.0 - soaked * 0.5;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(mix(roughnessFactor, 1.0, mossy), 0.3, soaked);`);
+roughnessFactor = mix(mix(roughnessFactor, 1.0, mossy), 0.3, soaked);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+float relief = (fine - pits * 0.35) * closeTo * (1.0 - mossy * 0.5);
+normal = perturbNormalArb(-vViewPosition, normal, vec2(dFdx(relief), dFdy(relief)) * 0.16, faceDirection);`);
   };
   const box = new THREE.Box3();
   for (const part of index) {
@@ -245,14 +253,16 @@ totalEmissiveRadiance += uRingLight * vRing;`);
   }
 
   /** Shows the patches moss has reached, with fewer tufts at the lower quality settings. */
-  update(dt: number, quality: Kit['quality']): void {
+  update(dt: number, quality: Kit['quality'], eye: THREE.Vector3, detail: number): void {
     this.lookIn -= dt;
     if (this.lookIn > 0) return;
     this.lookIn = 0.15;
-    const share = quality === 'high' ? 1 : quality === 'medium' ? 0.72 : 0.42;
+    const share = (quality === 'high' ? 1 : quality === 'medium' ? 0.72 : 0.42) * detail;
     for (const p of this.patches) {
       p.mesh.visible = p.spots.some(([u, v]) => this.growth.at(u, v) > 0.02);
-      p.mesh.count = Math.floor(p.spots.length * share);
+      // The further off a patch is, the smaller its tufts are on screen and the fewer it needs.
+      const far = p.mesh.boundingSphere ? p.mesh.boundingSphere.center.distanceTo(eye) : 0;
+      p.mesh.count = Math.floor(p.spots.length * share * (1 - 0.55 * smooth(9, 26, far)));
     }
   }
 }
@@ -319,8 +329,8 @@ export class Heart {
   constructor(kit: Kit, scene: THREE.Scene) {
     const leaves = mossMaterial(kit);
     // A little brighter than any moss around it, by day and by night.
-    leaves.color.setRGB(1.3, 1.2, 0.95);
-    leaves.emissive.setRGB(0.013, 0.024, 0.003);
+    leaves.color.setRGB(1.62, 1.46, 1.15);
+    leaves.emissive.setRGB(0.02, 0.036, 0.005);
     this.group.scale.setScalar(1.14);
     const cushion = new THREE.Mesh(mossDome(0.5, 0.42, 330, 0.24, 21, false), leaves);
     cushion.castShadow = true;
@@ -359,22 +369,25 @@ export class Heart {
       this.eyes.push(eye);
       this.body.add(eye);
     }
-    this.group.add(this.body);
+    this.group.add(this.body, shadePatch(kit, 1.05, 0.6));
     scene.add(this.group);
   }
 
   /** How ripe the spore caps are, 0 to 1. They fill out, then glow. */
   ripen(amount: number): void { this.ripe = amount; }
 
+  /** Turns it at once to face a way. */
+  face(way: THREE.Vector3): void { this.forward.copy(way).normalize(); }
+
   /** A soft swell, for drinking, blooming and finding. */
   swell(amount: number): void { this.puff = Math.min(1, this.puff + amount); }
 
-  update(dt: number, u: number, v: number, heading: THREE.Vector3, speed: number, still: boolean): void {
+  update(dt: number, u: number, v: number, heading: THREE.Vector3, speed: number, still: boolean, resting: boolean): void {
     this.clock += dt;
     pointAt(u, v, rideAt(u, v) + 0.02, this.group.position);
     slopeAt(u, v, 0.5, this.want);
     this.normal.lerp(this.want, 1 - Math.exp(-dt * 6)).normalize();
-    if (speed > 0.05) this.forward.lerp(heading, 1 - Math.exp(-dt * 5)).normalize();
+    if (speed > 0.05 || resting) this.forward.lerp(heading, 1 - Math.exp(-dt * (resting ? 1.8 : 5))).normalize();
     stand(this.group.quaternion, this.normal, this.forward);
     this.puff = Math.max(0, this.puff - dt * 1.4);
     const breath = Math.sin(this.clock * 1.7) * 0.02;
@@ -386,8 +399,8 @@ export class Heart {
       stalk.rotation.z = Math.cos(this.clock * 1.5 + i * 1.7) * 0.08;
     });
     const full = this.ripe >= 1;
-    this.cap.emissiveIntensity = ease(this.cap.emissiveIntensity, full ? (still ? 0.9 : 0.85 + Math.sin(this.clock * 3.2) * 0.35) : 0, 5, dt);
-    for (const pod of this.pods) pod.scale.setScalar(ease(pod.scale.x, full ? 1.9 : 0.45 + this.ripe * 0.85, 6, dt));
+    this.cap.emissiveIntensity = ease(this.cap.emissiveIntensity, full ? (still ? 0.6 : 0.6 + Math.sin(this.clock * 3.2) * 0.3) : 0, 5, dt);
+    for (const pod of this.pods) pod.scale.setScalar(ease(pod.scale.x, full ? 1.6 : 0.45 + this.ripe * 0.8, 6, dt));
     this.blinkIn -= dt;
     if (this.blinkIn < -0.13) this.blinkIn = 2.4 + Math.random() * 4;
     for (const eye of this.eyes) eye.scale.y = this.blinkIn < 0 ? 0.12 : 1;

@@ -26,6 +26,8 @@ export class Life {
   private spot = new THREE.Vector3();
   /** How many butterflies are visiting. */
   visiting = 0;
+  /** The bee nearest the camera, for its hum. Null when none is about. */
+  nearestBee: THREE.Vector3 | null = null;
 
   constructor(kit: Kit, scene: THREE.Scene, private flowers: Flowers, private particles: Particles) {
     const map = wingTexture(kit);
@@ -113,6 +115,7 @@ export class Life {
     });
 
     // Bees: one to each harebell in flower, going from bell to bell.
+    this.nearestBee = null;
     const bells = rain > 0.15 || day > 0.9 ? [] : plants.filter((plant) => plant.kind === 'harebell' && plant.grown);
     this.bees.forEach((b, i) => {
       const plant = i < bells.length ? bells[i] : null;
@@ -126,6 +129,7 @@ export class Life {
       b.group.position.addScaledVector(this.step, Math.min(1, dt * (far > 3 ? 0.9 : 2.6)));
       b.group.position.y += Math.sin(this.clock * 5 + b.phase) * 0.15 * dt;
       b.wings.rotation.z = Math.sin(this.clock * 70 + b.phase) * 0.35;
+      if (b.group.visible && (!this.nearestBee || b.group.position.distanceTo(camera) < this.nearestBee.distanceTo(camera))) this.nearestBee = b.group.position;
     });
 
     const p = this.particles;

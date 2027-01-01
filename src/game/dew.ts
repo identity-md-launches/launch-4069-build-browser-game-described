@@ -19,8 +19,16 @@ export class Dew {
 
   constructor(kit: Kit, scene: THREE.Scene, private particles: Particles) {
     const rand = makeRng(808);
-    const water = new THREE.MeshPhysicalMaterial({ color: 0xa9c4c6, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 2.6, emissive: 0x88a8b0, emissiveIntensity: 0.18, bumpMap: grainTexture(kit, 33), bumpScale: 0.02 });
-    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8).scale(1, 1, 0.8), water, DEW.beads);
+    const water = new THREE.MeshPhysicalMaterial({ color: 0x8fb0b2, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 2.6, emissive: 0x88a8b0, emissiveIntensity: 0.18, bumpMap: grainTexture(kit, 33), bumpScale: 0.02 });
+    water.transparent = true;
+    water.onBeforeCompile = (shader) => {
+      // Clear in the middle, bright at the rim and where the light gathers low on the far side.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `float rim = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+outgoingLight += vec3(0.55, 0.66, 0.66) * smoothstep(0.25, 0.95, -normal.y) * 0.35 * rim;
+diffuseColor.a = mix(0.34, 0.96, rim * rim);
+#include <opaque_fragment>`);
+    };
+    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 16, 10).scale(1, 1, 0.8), water, DEW.beads);
     this.mesh.castShadow = true;
     this.mesh.frustumCulled = false;
     for (let i = 0; i < DEW.beads; i += 1) {
