@@ -5,7 +5,7 @@
 import type { Kit } from '../platform/kit/types';
 import { clamp, mix } from './noise';
 
-export type SoundName = 'wake' | 'bloom' | 'bud' | 'shelter' | 'find' | 'rain' | 'dusk';
+export type SoundName = 'wake' | 'bloom' | 'bud' | 'shelter' | 'find' | 'rain' | 'dusk' | 'dew' | 'gather' | 'plant' | 'grown' | 'puff' | 'land' | 'aim' | 'no';
 
 export interface SoundState {
   day: number;
@@ -15,6 +15,8 @@ export interface SoundState {
   fullness: number;
   /** 0 to 1: how fast fresh moss is spreading. */
   spreading: number;
+  /** 0 to 1: how hard the wind blows. */
+  gust: number;
 }
 
 export interface Sound {
@@ -22,6 +24,8 @@ export interface Sound {
   play(name: SoundName): void;
   /** A drop landing. `near` is 1 beside it, 0 out of hearing; `side` is -1 left to 1 right. */
   drip(index: number, near: number, side: number, awake: boolean): void;
+  /** The robin: a thin run of notes. */
+  robin(near: number, side: number): void;
   /** The rising hum while Shelter is held. 0 stops it. */
   hum(progress: number): void;
 }
@@ -151,8 +155,8 @@ export function createSound(kit: Kit): Sound {
       clock += dt;
       const now = ctx.currentTime;
       const gust = 0.5 + 0.3 * Math.sin(clock * 0.23) + 0.2 * Math.sin(clock * 0.61);
-      air.gain.gain.setTargetAtTime(0.05 + gust * 0.05, now, 0.5);
-      leaves.gain.gain.setTargetAtTime(0.004 + gust * gust * 0.014, now, 0.5);
+      air.gain.gain.setTargetAtTime(0.05 + gust * 0.05 + state.gust * 0.09, now, 0.7);
+      leaves.gain.gain.setTargetAtTime(0.004 + gust * gust * 0.014 + state.gust * 0.03, now, 0.7);
       rainHigh.gain.gain.setTargetAtTime(state.rain * 0.05, now, 0.4);
       rainLow.gain.gain.setTargetAtTime(state.rain * 0.1, now, 0.4);
       rustle.gain.gain.setTargetAtTime(state.spreading * (0.012 + 0.01 * Math.sin(clock * 9)), now, 0.1);
@@ -196,6 +200,19 @@ export function createSound(kit: Kit): Sound {
       tone('sine', f * 0.8, f * 1.18, now, 0.12, 0.07 * loud, 0.5, 0.003, side);
       if (awake) tone('triangle', f, f, now + 0.02, 1.5, 0.045 * loud, 1, 0.004, side);
     },
+    robin(near, side) {
+      if (near < 0.02) return;
+      // High and quick, then a few slow falling notes, never twice the same.
+      let at = ctx.currentTime + 0.02;
+      const notes = 7 + Math.floor(Math.random() * 7);
+      for (let i = 0; i < notes; i += 1) {
+        const slow = i > notes * 0.55;
+        const f = (slow ? 2500 : 3600) + Math.random() * 1500;
+        const long = slow ? 0.13 + Math.random() * 0.14 : 0.045 + Math.random() * 0.05;
+        tone('sine', f, f * (slow ? 0.72 : 0.9 + Math.random() * 0.4), at, long, 0.03 * near, 0.9, 0.01, side);
+        at += long * 0.95;
+      }
+    },
     hum(progress) {
       const now = ctx.currentTime;
       humGain.gain.setTargetAtTime(progress > 0 ? 0.035 : 0, now, 0.08);
@@ -209,6 +226,31 @@ export function createSound(kit: Kit): Sound {
       else if (name === 'shelter') [-12, 0, 4, 7, 12].forEach((n, i) => tone('sine', tune(n), tune(n), now + i * 0.05, 3.4, 0.07, 1, 0.25));
       else if (name === 'find') [12, 16, 21, 24].forEach((n, i) => tone('triangle', tune(n + 12), tune(n + 12), now + i * 0.09, 1.7, 0.038, 1));
       else if (name === 'rain') [21, 19, 16, 12].forEach((n, i) => tone('sine', tune(n), tune(n), now + i * 0.28, 2.6, 0.045, 1, 0.03));
+      else if (name === 'dew') { const n = [24, 28, 31, 33, 36][Math.floor(Math.random() * 5)]; tone('sine', tune(n) * 0.94, tune(n), now, 0.5, 0.032, 0.9, 0.004, Math.random() * 0.6 - 0.3); }
+      else if (name === 'gather') [16, 21, 28].forEach((n, i) => tone('sine', tune(n + 12), tune(n + 12), now + i * 0.07, 1.1, 0.034, 1, 0.01));
+      else if (name === 'plant') { tone('sine', tune(-5), tune(-12), now, 0.35, 0.12, 0.4, 0.008); [0, 4, 9, 16].forEach((n, i) => tone('triangle', tune(n + 12), tune(n + 12), now + 0.12 + i * 0.1, 1.5, 0.034, 1, 0.012)); }
+      else if (name === 'grown') [9, 16, 21, 28].forEach((n, i) => tone('sine', tune(n + 12), tune(n + 12), now + i * 0.16, 2, 0.032, 1, 0.02));
+      else if (name === 'puff') {
+        // A breath: soft noise that opens and fades.
+        const source = ctx.createBufferSource();
+        source.buffer = noise;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = 0.8;
+        filter.frequency.setValueAtTime(500, now);
+        filter.frequency.exponentialRampToValueAtTime(2600, now + 0.5);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.13, now + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+        source.connect(filter).connect(gain);
+        gain.connect(dry);
+        gain.connect(room);
+        source.start(now, Math.random() * 2, 0.9);
+        [12, 19, 24].forEach((n, i) => tone('sine', tune(n), tune(n + 2), now + i * 0.06, 1.2, 0.035, 1, 0.03));
+      } else if (name === 'land') { const n = [12, 16, 19, 21, 24][Math.floor(Math.random() * 5)]; tone('triangle', tune(n + 12), tune(n + 12), now, 0.9, 0.022, 1, 0.006, Math.random() - 0.5); }
+      else if (name === 'aim') [[0, 12, 16], [4, 16, 21], [7, 19, 24], [12, 24, 28]].forEach((notes, i) => notes.forEach((n) => tone('triangle', tune(n), tune(n), now + i * 0.19, 2.8, 0.026, 1, 0.015)));
+      else if (name === 'no') tone('sine', tune(4), tune(0), now, 0.2, 0.035, 0.3, 0.01);
       else [12, 9, 4, 0, -12].forEach((n, i) => tone('triangle', tune(n), tune(n), now + i * 0.5, 4.5, 0.06, 1, 0.05));
     },
   };

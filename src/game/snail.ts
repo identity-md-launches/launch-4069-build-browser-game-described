@@ -1,6 +1,7 @@
 // The snail. It wanders the wall at its own pace. When the day wears on it, it
 // stops and wants shelter; moss that has reached it can raise a canopy over it,
-// and it naps there. It walks faster and happier on moss than on bare stone.
+// and it naps there. Near a grown fern it sees to that itself. It walks faster
+// on moss than on bare stone, and once it has slept well moss grows in its trail.
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import type { Growth } from './growth';
@@ -151,12 +152,13 @@ export class Snail {
     for (const c of this.canopies) { c.size = 0; c.goal = 0; c.mesh.visible = false; }
   }
 
-  /** Raises a canopy over the snail. It tucks in and naps. */
-  shelter(nap: number): void {
+  /** It tucks in and naps, under a canopy raised over it or, without `hood`, under the fern it has come to. */
+  shelter(nap: number, hood: boolean): void {
     this.mood = 'napping';
     this.timer = nap;
     this.progress = 0;
     this.sheltered += 1;
+    if (!hood) return;
     const c = this.canopies[this.used % this.canopies.length];
     this.used += 1;
     c.size = 0;
@@ -169,8 +171,12 @@ export class Snail {
     c.mesh.visible = true;
   }
 
-  /** `evening` keeps it in for the night once it is sheltered. */
-  update(dt: number, evening: boolean): void {
+  /**
+   * `evening` keeps it in for the night once it is sheltered. `home` is a fern
+   * it can walk to when it wants shelter. Returns true once it has got there.
+   */
+  update(dt: number, evening: boolean, home: { u: number; v: number } | null): boolean {
+    let arrived = false;
     this.clock += dt;
     this.timer -= dt;
     let pace = 0;
@@ -195,12 +201,34 @@ export class Snail {
       }
       if (this.timer <= 0) { this.mood = 'wanting'; this.timer = 55; }
     } else if (this.mood === 'wanting') {
+      if (home) {
+        const du = home.u - this.u;
+        const dv = home.v - 0.45 - this.v;
+        const d = Math.hypot(du, dv);
+        if (d < 0.35) arrived = true;
+        else {
+          pace = SNAIL.moss * 1.25 * (0.75 + 0.25 * Math.sin(this.clock * 3));
+          this.u += (du / d) * pace * dt;
+          this.v = clamp(this.v + (dv / d) * pace * dt, 0.5, 8.6);
+          alongAt(this.u, this.heading).multiplyScalar(du / d);
+          normalAt(this.u, this.v, this.scratch);
+          this.heading.y += dv / d;
+          this.heading.addScaledVector(this.scratch, -this.heading.dot(this.scratch)).normalize();
+        }
+        this.timer = Math.max(this.timer, 5);
+      }
       // Nobody came: it draws into its shell for a while and is none the worse for it.
       if (this.timer <= 0 && !evening) { this.mood = 'resting'; this.timer = 12; }
     } else if (this.timer <= 0 && !(evening && this.mood === 'napping')) {
       this.mood = 'walking';
       this.timer = SNAIL.again;
       this.stop += 1;
+    }
+
+    if (pace > 0) {
+      // A shining trail. Once it has slept under leaves, it carries moss along in it.
+      this.growth.dampen(this.u, this.v, 0.3);
+      if (this.sheltered > 0) this.growth.spread(this.u, this.v, 0.75);
     }
 
     const inShell = this.mood === 'napping' || this.mood === 'resting';
@@ -226,5 +254,6 @@ export class Snail {
       c.size = ease(c.size, c.goal, 2.4, dt);
       c.mesh.scale.setScalar(Math.max(0.001, c.size));
     }
+    return arrived;
   }
 }

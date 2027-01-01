@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import type { Growth } from './growth';
-import { makeRng, Noise } from './noise';
+import { ease, makeRng, Noise } from './noise';
 import { leaf, Mesher, spike, stand, tint } from './shapes';
 import { alongAt, HALF_U, pointAt, RELIEF_U, RELIEF_V, reliefAt, rideAt, slopeAt, stoneAt, V_END, V_PLAY, type StonePoint } from './stonework';
 import { grainTexture, wallMaps } from './textures';
@@ -19,6 +19,9 @@ export interface Living {
   uWet: { value: number };
   /** Where the player is, and in w how far its nearness is felt. */
   uHeart: { value: THREE.Vector4 };
+  /** A ring of light running out through the moss: where from, and in w how far it has got. */
+  uRing: { value: THREE.Vector4 };
+  uRingLight: { value: THREE.Color };
 }
 
 const LENGTHS = 10;
@@ -153,28 +156,38 @@ export class Carpet {
       shader.uniforms.uTime = living.uTime;
       shader.uniforms.uHeart = living.uHeart;
       shader.uniforms.uWet = living.uWet;
+      shader.uniforms.uRing = living.uRing;
+      shader.uniforms.uRingLight = living.uRingLight;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
 attribute vec3 aCell;
 uniform sampler2D uGrow;
 uniform float uTime;
 uniform vec4 uHeart;
-varying float vNear;`)
+uniform vec4 uRing;
+varying float vNear;
+varying float vRing;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 float grown = texture2D(uGrow, aCell.xy).r;
 float stands = smoothstep(aCell.z, aCell.z + 0.4, grown);
 vec3 rooted = instanceMatrix[3].xyz;
 vNear = 1.0 - smoothstep(0.3, uHeart.w, distance(rooted, uHeart.xyz));
-transformed *= stands * (1.0 + vNear * 0.4);
+vRing = smoothstep(1.1, 0.0, abs(distance(rooted, uRing.xyz) - uRing.w)) * step(0.01, uRing.w);
+transformed *= stands * (1.0 + vNear * 0.4 + vRing * 0.22);
+vRing *= smoothstep(0.02, 0.2, position.y);
 transformed.xz += vec2(sin(uTime * 1.1 + rooted.x * 1.7 + rooted.y), cos(uTime * 0.9 + rooted.y * 2.1)) * 0.05 * transformed.y;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
 uniform float uWet;
-varying float vNear;`)
+uniform vec3 uRingLight;
+varying float vNear;
+varying float vRing;`)
         .replace('#include <color_fragment>', `#include <color_fragment>
 diffuseColor.rgb *= (1.0 + vNear * 0.55) * mix(vec3(1.0), vec3(0.78, 0.98, 0.8), uWet);`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.45, uWet);`);
+roughnessFactor = mix(roughnessFactor, 0.45, uWet);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += uRingLight * vRing;`);
     };
     const hue = new Noise(128, 6, 4, 91);
     const m = new THREE.Matrix4();
@@ -268,9 +281,8 @@ export function mossDome(radius: number, height: number, leaves: number, length:
 }
 const p0 = new THREE.Vector3();
 
-/** An arching fern frond along +z, its leaflets in pairs. */
-export function frond(into: Mesher, turn: number, length: number, lift: number, colour: THREE.Color): void {
-  const pairs = 11;
+/** An arching fern frond along +z, its leaflets in pairs, `broad` of their length wide. */
+export function frond(into: Mesher, turn: number, length: number, lift: number, colour: THREE.Color, pairs = 11, broad = 0.2): void {
   const dir = new THREE.Vector3(Math.sin(turn), 0, Math.cos(turn));
   const wide = new THREE.Vector3(dir.z, 0, -dir.x);
   const at = new THREE.Vector3();
@@ -283,7 +295,7 @@ export function frond(into: Mesher, turn: number, length: number, lift: number, 
     const size = length * 0.3 * Math.sin(Math.PI * (0.18 + t * 0.8)) + 0.02;
     for (const s of [-1, 1]) {
       along.copy(wide).multiplyScalar(s).addScaledVector(dir, 0.45).normalize();
-      leaf(into, at.clone(), along.clone(), face.clone(), size, size * 0.2, 0.35, colour, 2);
+      leaf(into, at.clone(), along.clone(), face.clone(), size, size * broad, 0.35, colour, 2);
     }
   }
 }
@@ -300,9 +312,16 @@ export class Heart {
   private clock = 0;
   private puff = 0;
   private blinkIn = 3;
+  private pods: THREE.Mesh[] = [];
+  private cap: THREE.MeshStandardMaterial;
+  private ripe = 0;
 
   constructor(kit: Kit, scene: THREE.Scene) {
     const leaves = mossMaterial(kit);
+    // A little brighter than any moss around it, by day and by night.
+    leaves.color.setRGB(1.3, 1.2, 0.95);
+    leaves.emissive.setRGB(0.013, 0.024, 0.003);
+    this.group.scale.setScalar(1.14);
     const cushion = new THREE.Mesh(mossDome(0.5, 0.42, 330, 0.24, 21, false), leaves);
     cushion.castShadow = true;
     cushion.receiveShadow = true;
@@ -310,7 +329,7 @@ export class Heart {
     const core = new THREE.Mesh(tint(new THREE.SphereGeometry(0.47, 20, 12).scale(1, 0.84, 1), new THREE.Color(0.06, 0.1, 0.02)), leaves);
     this.body.add(core);
     const red = new THREE.MeshStandardMaterial({ color: 0xa4482a, roughness: 0.5, bumpMap: grainTexture(kit, 7), bumpScale: 0.4 });
-    const cap = new THREE.MeshStandardMaterial({ color: 0xd9a24a, roughness: 0.45, bumpMap: grainTexture(kit, 8), bumpScale: 0.4 });
+    this.cap = new THREE.MeshStandardMaterial({ color: 0xd9a24a, roughness: 0.45, bumpMap: grainTexture(kit, 8), bumpScale: 0.4, emissive: 0xffa020, emissiveIntensity: 0 });
     const rand = makeRng(12);
     for (let i = 0; i < 7; i += 1) {
       const stalk = new THREE.Group();
@@ -319,7 +338,9 @@ export class Heart {
       stalk.position.set(Math.cos(a) * d, 0.36, Math.sin(a) * d - 0.06);
       const height = 0.34 + rand() * 0.22;
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, height, 5).translate(0, height / 2, 0), red);
-      const pod = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.05, 4, 8).rotateX(0.7).translate(0, height + 0.02, 0.02), cap);
+      const pod = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.05, 4, 8).rotateX(0.7), this.cap);
+      pod.position.set(0, height + 0.02, 0.02);
+      this.pods.push(pod);
       stem.castShadow = true;
       pod.castShadow = true;
       stalk.add(stem, pod);
@@ -342,6 +363,9 @@ export class Heart {
     scene.add(this.group);
   }
 
+  /** How ripe the spore caps are, 0 to 1. They fill out, then glow. */
+  ripen(amount: number): void { this.ripe = amount; }
+
   /** A soft swell, for drinking, blooming and finding. */
   swell(amount: number): void { this.puff = Math.min(1, this.puff + amount); }
 
@@ -361,6 +385,9 @@ export class Heart {
       stalk.rotation.x = -Math.min(1, speed / 3) * 0.32 + Math.sin(this.clock * 1.9 + i) * 0.07;
       stalk.rotation.z = Math.cos(this.clock * 1.5 + i * 1.7) * 0.08;
     });
+    const full = this.ripe >= 1;
+    this.cap.emissiveIntensity = ease(this.cap.emissiveIntensity, full ? (still ? 0.9 : 0.85 + Math.sin(this.clock * 3.2) * 0.35) : 0, 5, dt);
+    for (const pod of this.pods) pod.scale.setScalar(ease(pod.scale.x, full ? 1.9 : 0.45 + this.ripe * 0.85, 6, dt));
     this.blinkIn -= dt;
     if (this.blinkIn < -0.13) this.blinkIn = 2.4 + Math.random() * 4;
     for (const eye of this.eyes) eye.scale.y = this.blinkIn < 0 ? 0.12 : 1;

@@ -1,5 +1,5 @@
 // What the game draws over the view: the arc of the day, and small leaf-edged
-// markers for the drips and the snail. Everything is placed from the room the
+// markers for the drips, the snail and a seed on the wall. Everything is placed from the room the
 // kit says is free, in a wide view and on a phone, upright and on its side.
 import * as THREE from 'three';
 import type { Kit, Rect } from '../platform/kit/types';
@@ -7,7 +7,7 @@ import { clamp } from './noise';
 import { context } from './textures';
 import { DAY, SHOWERS } from './tuning';
 
-export type MarkerKind = 'drip' | 'snail';
+export type MarkerKind = 'drip' | 'snail' | 'seed';
 export interface Marker { at: THREE.Vector3; kind: MarkerKind; /** 0 to 1 while something is being done to it. */ progress: number; strong: boolean }
 
 const INK = '#f6f3e6';
@@ -111,7 +111,7 @@ export class Overlay {
       c.save();
       c.rotate(pointing);
       c.beginPath(); c.moveTo(r + 7, 0); c.lineTo(r - 2, -7); c.lineTo(r - 2, 7); c.closePath();
-      c.fillStyle = m.kind === 'drip' ? WATER : HONEY;
+      c.fillStyle = m.kind === 'drip' ? WATER : m.kind === 'seed' ? INK : HONEY;
       c.fill();
       c.restore();
     }
@@ -126,6 +126,14 @@ export class Overlay {
     if (m.kind === 'drip') {
       c.beginPath(); c.moveTo(0, -7.5); c.bezierCurveTo(3, -2.5, 5.5, 0, 5.5, 2.6); c.arc(0, 2.6, 5.5, 0, Math.PI); c.bezierCurveTo(-5.5, 0, -3, -2.5, 0, -7.5);
       c.fillStyle = WATER; c.fill();
+    } else if (m.kind === 'seed') {
+      // A seed on its parachute: the grain, the stalk and a fan of hairs.
+      c.strokeStyle = INK; c.lineWidth = 1.5; c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(0, 7); c.lineTo(0, -1);
+      for (let i = -2; i <= 2; i += 1) { c.moveTo(0, -1); c.lineTo(Math.sin(i * 0.52) * 7.5, -1 - Math.cos(i * 0.52) * 7); }
+      c.stroke();
+      c.beginPath(); c.ellipse(0, 6.5, 1.8, 3.2, 0, 0, Math.PI * 2); c.fillStyle = HONEY; c.fill();
     } else {
       // A snail in three strokes: the foot, the neck and the coil.
       c.strokeStyle = INK; c.lineWidth = 2.2; c.lineCap = 'round'; c.lineJoin = 'round';

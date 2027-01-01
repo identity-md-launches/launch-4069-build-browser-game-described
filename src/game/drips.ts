@@ -120,6 +120,7 @@ export class Drips {
 
   update(dt: number, rain: number): void {
     this.list.forEach((d, i) => {
+      if (!d.awake) d.drunk = Math.max(0, d.drunk - dt * 0.12);
       if (d.awake && d.bloomed < 1) {
         // Moss runs out from a drip it has found, over about half a minute.
         d.bloomed = Math.min(1, d.bloomed + dt / 26);

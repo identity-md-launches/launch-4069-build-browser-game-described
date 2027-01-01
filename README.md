@@ -8,7 +8,8 @@ One kit serves every kind of game. The brief of each job says which kind it is b
 (an adventure, an arcade game, a joke game, a puzzle, a calm place, or whatever its
 creator described) and with that how long a run is, how it ends and what it is scored on.
 
-The sample game is Lamplight: a lamplighter crossing a fogbound ruin at night.
+The game here is Moss: one day, dawn to dusk, as a patch of moss on an old stone wall. How it is
+designed and what was checked is in [DESIGN.md](DESIGN.md).
 
 ## Run it
 
@@ -23,6 +24,15 @@ npm run dev
 ```bash
 npm run build
 ```
+
+```bash
+npx vite preview
+```
+
+In order: install, play with live reload, write the static site to `dist/`, and serve that build
+locally to check it. `dist/` is committed and uses relative addresses, so any static host can serve
+it as it is. The committed `dist/index.html` also carries the description, icon and share tags, which
+a fresh build leaves out because `index.html` is a platform file: copy them over after rebuilding.
 
 `npm run build` first reads `src/game` the way the publisher will (`scan/check.mjs`) and
 stops, naming the file, the line and the reason, if the publisher would refuse the source.

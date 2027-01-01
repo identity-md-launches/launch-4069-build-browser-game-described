@@ -21,6 +21,8 @@ export class Growth {
   private ragged = new Float32Array(GRID_U * GRID_V);
   private reachable = new Uint8Array(GRID_U * GRID_V);
   private bytes: Uint8Array<ArrayBuffer>;
+  /** The wet of the drips, to go back to each morning. */
+  private seeped = new Uint8Array(GRID_U * GRID_V);
   private cells = 0;
   private covered = 0;
 
@@ -44,7 +46,8 @@ export class Growth {
           const reach = v > d.v ? smooth(d.from + 0.5, d.from - 0.1, v) * 0.8 : smooth(d.v - 3.4, d.v, v);
           wet = Math.max(wet, smooth(v > d.v ? 0.34 : 0.75, 0.05, du) * reach);
         }
-        this.bytes[k * 4 + 1] = Math.round(wet * 255);
+        this.seeped[k] = Math.round(wet * 255);
+        this.bytes[k * 4 + 1] = this.seeped[k];
         this.bytes[k * 4 + 3] = 255;
       }
     }
@@ -57,7 +60,7 @@ export class Growth {
   clear(): void {
     this.cover.fill(0);
     this.goal.fill(0);
-    for (let k = 0; k < this.cover.length; k += 1) this.bytes[k * 4] = 0;
+    for (let k = 0; k < this.cover.length; k += 1) { this.bytes[k * 4] = 0; this.bytes[k * 4 + 1] = this.seeped[k]; }
     this.texture.needsUpdate = true;
     this.covered = 0;
   }
@@ -86,6 +89,21 @@ export class Growth {
       }
     }
     return taken * CELL_AREA;
+  }
+
+  /** Leaves the stone shining wet around a point, as a snail does. */
+  dampen(u: number, v: number, radius: number): void {
+    const i = Math.floor((u + HALF_U) / CELL_U);
+    const j = Math.floor(v / CELL_V);
+    const reach = Math.ceil(radius / CELL_V);
+    for (let b = Math.max(0, j - reach); b <= Math.min(GRID_V - 1, j + reach); b += 1) {
+      for (let a = Math.max(0, i - reach); a <= Math.min(GRID_U - 1, i + reach); a += 1) {
+        const k = (b * GRID_U + a) * 4 + 1;
+        const wet = smooth(radius, radius * 0.4, Math.hypot((a - i) * CELL_U, (b - j) * CELL_V)) * 235;
+        if (wet > this.bytes[k]) this.bytes[k] = wet;
+      }
+    }
+    this.texture.needsUpdate = true;
   }
 
   /** In the rain the edges of the moss creep outward by themselves. */

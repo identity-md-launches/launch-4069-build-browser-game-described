@@ -8,11 +8,42 @@ screens, the input and the renderer belong to the protected kit (`src/platform`)
 
 For someone who wants five quiet minutes. The picture is close and low, as if kneeling by a garden wall:
 warm rough stone, deep green moss, small bright things. The world carries the mood; the interface is a few
-words, one meter, three numbers, an arc for the day and small round markers. Nothing flashes, scolds or fails.
+words, two meters, a clock, four counts, an arc for the day and small round markers. Nothing flashes, scolds or fails.
 
 Scale: one unit is about ten centimetres. The wall is 44 long and 10 high and bends round the garden. A place
 on it is `(u, v)`: along, and up the face and over the top (`stonework.ts`). Everything that lives on the wall
 is placed through `pointAt`, `slopeAt` and `rideAt`.
+
+## The day
+
+A day is 360 seconds (`DAY`, `tuning.ts`), shown as 6:00 to 21:00. It ends by itself and always with `won: true`.
+
+| Clock | Seconds | What is about |
+| --- | --- | --- |
+| 6:00 | 0 | Mist, dew on the stone, birds. The first seed blows in at 7 s and spores ripen at about 30 s |
+| 7:30 | 36 | The robin's first visit |
+| 8:45 | 66 to 100 | First shower. Flowers open white, and dew is left behind |
+| 10:50 | 116 to 128 | First wind. Butterflies on the flowers, bees on the harebells |
+| 12:40 | 160 to 200 | Second shower. Flowers open rose |
+| 14:35 | 206 to 254 | Two gusts of wind, with seeds and blown chaff |
+| 17:10 | 268 to 298 | Last shower, pale blue flowers, a rainbow |
+| 18:55 | 310 | Evening. The snail looks for somewhere to spend the night |
+| 20:10 | 340 | Flowers fold, fireflies gather over what was planted, the moon and stars come out |
+
+Each thing to do feeds another:
+
+- **Spread** uses water. Drips, dew, ferns and rain give it back. Moss moves about three times faster through moss.
+- **Drips** that are reached grow moss around them and bring the robin, which leaves a seed when it goes.
+- **Bloom** opens flowers in rain and sets buds in the dry. Ten open flowers bring a butterfly, and butterflies leave seeds.
+- **Plant** turns a seed into what suits the height: a fern (low: water to drink, and the snail walks to it and
+  shelters itself), harebells (middle: set up to 30 flowers around them) or stonecrop (top: each ripens spores half
+  as fast again). All three spread moss as they grow.
+- **Puff** sends ripe spores the way the moss is heading, toward the nearest unfound drip on that side. Moss starts
+  where each one lands. Spores ripen in sun, quicker on top of the wall, and go further in wind.
+- **Shelter** covers the snail. Once it has slept, moss grows in its trail.
+
+The aims are 5 drips, 150 flowers, 3 kinds of plant and 3 sleeps for the snail (`AIMS`, `tuning.ts`). Each is a
+count that goes on past its goal. Missing one costs nothing and is not mentioned at the end beyond "Aims met".
 
 ## Colors
 
@@ -22,11 +53,13 @@ is placed through `pointAt`, `slopeAt` and `rideAt`.
 | HUD text | `#f6f3e6` | `theme.ink`, `index.ts`; `INK`, `hud.ts` |
 | Surface behind kit screens | `#141a10` | `theme.surface`, `index.ts` |
 | Drips, and showers on the day arc | `#9fd8e6` | `WATER`, `hud.ts` |
-| The snail, and the sun on the arc | `#ffcf7a` | `HONEY`, `hud.ts` |
+| The snail, the sun on the arc, the grain of a seed | `#ffcf7a` | `HONEY`, `hud.ts` |
 | Progress ring | `#b9e36a` | `LEAF`, `hud.ts` |
 | Dark backing under every mark | `rgba(16, 22, 12, 0.62)` | `SHADE`, `hud.ts` |
 
-Color never stands alone: a drip is a drop shape, the snail a snail shape, an off-screen marker gains an arrow.
+Color never stands alone: a drip is a drop, the snail a snail, a seed a seed on its parachute, and an off-screen
+marker gains an arrow. The ring of light that answers an action is blue for water, green for growing, gold for
+spores, the snail and an aim met; each also has its own sound and movement.
 The light of the day is the `HOURS` table in `sky.ts` (eight moments, blended). Moss is `ROOT` to `TIP` in
 `moss.ts`; flowers are white, rose, then pale blue, by shower (`TINTS`, `flowers.ts`). The kit's menus use the
 kit's own light card palette (`src/platform/shell.css`).
@@ -35,7 +68,8 @@ kit's own light card palette (`src/platform/shell.css`).
 
 All text is the kit's: Rubik on the menus, the system sans on the HUD, sized in `src/platform/shell.css`. The
 game draws no text of its own on the canvas. Copy is plain and short, in sentence case, and speaks to "you".
-The title screen has 44 words. Values on the end screen stay under five characters so they never wrap.
+The title screen has 50 words. End screen labels and values are short so that six of them fit a view 300 tall.
+Counts are `now/goal`; the clock is in steps of ten minutes.
 
 ## Layout
 
@@ -45,13 +79,16 @@ The kit has three layouts: wide, upright (phones up to 600 wide) and short (500 
 - The day arc sits in the top row: centred when wide (132 by 34), beside the pause button or the counters on a
   phone (96 by 26), and under that row when there is no gap for it.
 - Markers stay 12 inside `free`, never overlap each other or the arc, and point outward when their subject is
-  off screen. At most two drips and the snail are marked.
+  off screen. At most two drips, the snail and the nearest seed are marked.
+- The clock, the four aims and the seeds carried are six `kit.hud` counters, always shown: one row along the bottom
+  when wide and at 390, two rows at 320, and in the top row on a phone on its side.
 - On a narrow view the camera stands 1.3 times further back and looks nearer the moss (`view.ts`).
 
 ## Elevation & Depth
 
 Depth is real: one sun or moon with shadows, sky fill, one generated sky that everything reflects, fog, and a
-light bloom (strength 0.2, skipped at Low). Highlights are held to 5 before the bloom (`HOLD`, `index.ts`).
+light bloom (strength 0.2, skipped at Low). Highlights are held to 5 before the bloom, and the edges and foot of the
+picture are drawn darker so the words stay readable (`HOLD`, `index.ts`).
 On the HUD, `SHADE` is the only layer.
 
 ## Shapes
@@ -66,17 +103,25 @@ only on the cottage and the pier, which people made.
 - **The player** (`Heart`, `moss.ts`): a bright cushion with two dewdrop eyes. `swell()` answers every good thing.
 - **Drips, finds, flowers, snail** (`drips.ts`, `finds.ts`, `flowers.ts`, `snail.ts`): each has `reset` or
   `clear`, and `update`. Places and numbers are in `tuning.ts`.
+- **Dew, seeds, plants, spores** (`dew.ts`, `seeds.ts`, `plants.ts`, `spores.ts`): one file for each thing to gather or
+  grow. To add a plant, add its kind to `PlantKind`, a shape to `Plants` and its words to `PLANT_WORDS`.
+- **Life** (`life.ts`, `robin.ts`): butterflies, bees, fireflies and the robin.
+- **Words** (`talk.ts`, `aims.ts`): `talk.say(text, seconds, weight)` queues one line at a time. Weight 0 answers a press,
+  1 is news and waits its turn, 2 cuts in. `aims.ts` owns the clock and the four counts.
+- **Ring** (`ring()` in `index.ts`, `uRing` in `moss.ts`): light and movement running out through the moss. Use it with
+  `heart.swell()` and a sound for every new action. A press that can do nothing still gets a small one (`shrug`).
 - **Sound** (`audio.ts`): every drip owns a note of one pentatonic scale, so the tune fills as drips are found.
 - **Marker** (`hud.ts`): `{ at, kind, progress, strong }`.
 
-Reduced motion stops the cushion's wobble; the game has no camera shake or flashes for anyone. Quality changes
+Reduced motion stops the cushion's wobble and the pulse of ripe spore caps, and dims the ring to a third; the game
+has no camera shake or flashes for anyone. Quality changes
 tufts, grass, flowers and leaves at once; shadow and texture size are set when the page loads.
 
 ## Do's and Don'ts
 
 - Do place new things by `(u, v)`, give them a lit, textured material, and put their numbers in `tuning.ts`.
 - Do say a thing once, in one line, through `kit.hud.say`.
-- Don't add a timer, a warning color, or anything that can be lost.
+- Don't add a countdown, a warning color, or anything that can be lost.
 - Don't copy the kit's pixel sizes, and don't set full gloss (roughness near 0) on anything in the sun.
 
 ## Validation
@@ -85,49 +130,53 @@ tufts, grass, flowers and leaves at once; shadow and texture size are set when t
 
 | Check | Result |
 | --- | --- |
-| `npm ci`, `npm run build` | Source check clean (20 files), production build succeeds |
+| `npm ci`, `npm run build` | Source check clean (27 files), production build succeeds |
 | `npx tsc --noEmit` | No errors |
-| A day with no input | Ends by itself at 300 s, `won: true`; progress and score never fall; health stays 1; Play again starts fresh |
-| A full day, steered with key events | 7 of 7 drips, 6 of 6 finds, snail sheltered 3 times, 240 flowers, 53 to 54% of the wall |
-| Touch (390 by 844) | Stick moves, drag looks, Bloom sets buds, buds open in rain, pause and resume |
-| Controller (simulated) | Left stick moves, right stick looks, trigger blooms; 40 s against each edge of the wall is safe |
-| Overlay at 1280x720, 820x1180, 390x844, 320x568, 844x390, 667x300 | No overlay pixel on the kit's pieces or at the view's edge |
-| Keyboard | Play, Settings, Controls in order, each with a visible ring; Enter plays, Esc pauses |
+| A day with no input | Ends by itself at 360 s with `won: true`, no aim met, no error |
+| A day at 5 frames a second | 365 s by the clock: the game makes up the time a slow machine loses |
+| A fast scripted player | All four aims, at 53, 88, 123 and 190 s |
+| Four slow scripted players, resting a third of the time and following the objective line | 4, 4, 4 and 3 aims met, between 104 and 302 s |
+| A player pressing at random | A full day, no error; in all of these, progress and score never fell and health stayed 1 |
+| Spores ripening in sun on the face | 0.026 a second with no stonecrop, 0.036 with one, 0.052 with two |
+| Harebells, ferns | Flowers set with Bloom not held; water rises by a fern far from any drip; the snail walks to a fern and sleeps |
+| Actions | Bloom, Plant, Puff and Shelter each answer on keyboard, including when they cannot act. Bloom and Puff on a simulated controller |
+| Touch | At 390x844, 320x568, 844x390 and 667x300: stick, look, Bloom, Puff, pause and resume |
+| Overlay, through a day at those sizes, 820x1180 and 1280x720 | No overlay pixel on a kit piece, no kit piece over another or off the view |
 | Design probe (`taste.mjs`, 320, 390, 1440) | 15 of 16. Left: the kit's card has both a border and a shadow |
 | Console | No page errors. One three.js notice about a shadow type the kit asks for |
 
-How these ran: headless Chromium on a machine with no graphics card. The day was stepped at 1/20 s with draw
-calls skipped between screenshots, and the design probe ran with draw calls off, so it measured the page and
-not the 3D picture. Screenshots were drawn in full and looked at: title, dawn, rain, midday from the top,
-golden hour, the snail asleep, night and the end screen, at desktop and phone sizes.
+How these ran: headless Chromium on a machine with no graphics card, on a stepped clock, with draw calls skipped
+between screenshots. Screenshots were drawn in full and looked at: title, dawn, both kinds of weather, each plant
+grown, the snail under a fern, sunset, night and the end screen, and the phone sizes above.
 
 ### Better Interface review
 
 | Domain | Coverage |
 | --- | --- |
-| Accessibility | Checked: names, focus order and rings, reduced motion, shape as well as color |
+| Accessibility | Checked: every cue has a shape or sound as well as a color, device-specific key names, reduced motion, 24 px targets or larger |
 | Layout | Checked in a browser at the sizes above |
-| Writing | Checked from source against the action each line describes |
-| Typography | Kit-owned; sizes and wrapping checked by the probe and on screenshots |
+| Writing | Checked from source: each line names the button for the device in use and describes what really happens |
+| Typography | Kit-owned. Sizes checked by the probe, wrapping on screenshots |
 | Colors | Menu text measured by the probe (4.5:1 or better). HUD text over the moving scene is not measured |
-| UI | Checked: marker states, hold progress, end screen |
+| UI | Checked: marker states, hold progress, answers to presses, end screen |
 
-Findings, all fixed unless noted:
+Findings in this stage, all fixed unless noted:
 
-1. High, `src/game/drips.ts` and `index.ts`: glints off near-mirror water whited out a third of the title. Rougher water, and highlights held before the bloom.
-2. High, `src/game/moss.ts` and `garden.ts`: 1.6 million triangles a frame. Wall and moss now draw in sections that are skipped when unseen or ungrown: 0.79 million at High, 0.35 million at Low.
-3. Medium, `src/game/tuning.ts`: every drip and find was done in 96 s of a 300 s day. Creeping is slower.
-4. Medium, `src/game/snail.ts`: the shelter hid the snail it sheltered. It is now a hood open on the near side.
-5. Medium, `src/game/index.ts`: end screen values wrapped on a sideways phone. Shortened.
-6. Low, `src/game/hud.ts`: marker arrows touched the day arc. Moved clear.
-7. Low, not fixed, `src/platform/shell.css`: the title card's border and shadow. The file is protected.
+1. High, `src/game/index.ts` (`update`): on a machine under 20 frames a second a day ran far past 8 minutes. Lost time is now made up.
+2. Medium, `src/game/flowers.ts`, `moss.ts`: the player was lost among its own flowers. Flowers bow down around it and it is brighter.
+3. Medium, `src/game/index.ts` (`HOLD`), `flowers.ts`: white flowers behind the counters washed them out. Petals are less bright and the foot of the picture is darker.
+4. Medium, `src/game/tuning.ts`: a good player met every aim in the first third of the day. Creeping, blooming and the aims were retuned.
+5. Medium, `src/game/index.ts` (`endDay`): long result labels ran off the card at 667x300. Shortened.
+6. Medium, `src/game/talk.ts`: an answer to a press could be hidden by an older line. It now cuts in after two seconds.
+7. Low, `src/game/plants.ts`: planted ferns read as flat green shapes. Finer leaflets and a rib.
+8. Low, not fixed, `src/platform/shell.css`: the title card's border and shadow. The file is protected.
 
 ### Limitations
 
-- Not run on a real graphics card, phone or controller, so 30 frames a second is a target, not a measurement. On
-  this machine's software renderer a High frame took about 1.8 times as long as the template's sample, and a
-  Low frame about 1.3 times.
+- Not run on a real graphics card, phone or controller, so 30 frames a second is a target, not a measurement. A frame
+  at High was 0.67 to 0.86 million triangles in 150 to 210 draw calls, about what it was before this stage.
 - Sound was measured as present, not listened to. No screen reader, browser zoom or Safari check was done.
+- At 667x300 the end screen can be a little taller than the view after a full day, and then scrolls.
 - `index.html` is protected and has only a default title. The committed `dist/index.html` is the build's output
   with the title, description, favicon, `og:title` and `og:image` added to its head afterwards; `npm run build`
   writes it without them. The `og:image` is a drawing held in the page as a `data:` address, because no asset file
@@ -135,5 +184,4 @@ Findings, all fixed unless noted:
 
 ## Install, preview, rebuild
 
-`npm install`, then `npm run dev` to play with live reload, or `npm run build` to write `dist/`.
-`npx vite preview` serves the built export. Every address in `dist/` is relative, so any static host or subpath works.
+See [README.md](README.md). Every address in `dist/` is relative, so any static host or subpath works.

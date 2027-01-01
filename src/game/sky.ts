@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { Kit } from '../platform/kit/types';
 import { clamp, mix, smooth } from './noise';
-import { DAY, GATHER, SHOWERS } from './tuning';
+import { DAY, GATHER, GUSTS, SHOWERS } from './tuning';
 
 interface Hour { t: number; zenith: number; horizon: number; sun: number; power: number; ground: number; fill: number }
 
@@ -15,8 +15,8 @@ const HOURS: readonly Hour[] = [
   { t: 0.55, zenith: 0x4488d2, horizon: 0xdbe8ea, sun: 0xfff2dc, power: 3.3, ground: 0x5c5f40, fill: 0.9 },
   { t: 0.78, zenith: 0x5a8ac2, horizon: 0xf8dcae, sun: 0xffce86, power: 4.2, ground: 0x6a5e3c, fill: 1.05 },
   { t: 0.9, zenith: 0x5a6aa8, horizon: 0xf8a469, sun: 0xffa052, power: 4.2, ground: 0x5a4a38, fill: 0.85 },
-  { t: 0.96, zenith: 0x3c4a80, horizon: 0xd67f76, sun: 0xff7a48, power: 0.0, ground: 0x3a3840, fill: 0.75 },
-  { t: 1.0, zenith: 0x1c2852, horizon: 0x6d668e, sun: 0xa8bcf0, power: 1.25, ground: 0x2a3040, fill: 0.8 },
+  { t: 0.96, zenith: 0x3c4a80, horizon: 0xd67f76, sun: 0xff7a48, power: 0.0, ground: 0x46424a, fill: 1.15 },
+  { t: 1.0, zenith: 0x1c2852, horizon: 0x6d668e, sun: 0xa8bcf0, power: 1.5, ground: 0x2f3648, fill: 1.1 },
 ];
 
 const DOME_VERTEX = `
@@ -129,10 +129,18 @@ export function cloudAt(seconds: number): number {
   return cloud;
 }
 
+/** How hard the wind blows along the wall, 0 to 1. */
+export function gustAt(seconds: number): number {
+  let gust = 0;
+  for (const [from, to] of GUSTS) gust = Math.max(gust, smooth(from, from + 3, seconds) * smooth(to, to - 5, seconds));
+  return gust;
+}
+
 export class Sky {
   readonly horizon = new THREE.Color();
   rain = 0;
   cloud = 0;
+  gust = 0;
   night = 0;
   private zenith = new THREE.Color();
   private sunColour = new THREE.Color();
@@ -233,6 +241,7 @@ export class Sky {
     this.ground.set(a.ground).lerp(this.grey.set(b.ground), t);
     this.rain = rainAt(day * DAY);
     this.cloud = cloudAt(day * DAY);
+    this.gust = gustAt(day * DAY);
     this.night = smooth(0.945, 1, day);
     const dull = this.cloud * 0.8;
     this.grey.setRGB(0.36, 0.41, 0.47).multiplyScalar(1 - this.night * 0.7);
@@ -259,7 +268,7 @@ export class Sky {
     this.scene.environmentIntensity = mix(0.36, 0.14, this.night) * (1 - this.cloud * 0.25);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.horizon);
-      this.scene.fog.density = mix(0.0075, 0.013, Math.max(this.rain, smooth(0.08, 0, day) * 0.45));
+      this.scene.fog.density = mix(0.0075, 0.013, Math.max(this.rain, smooth(0.16, 0, day) * 0.8));
     }
 
     this.uniforms.uCloud.value = this.cloud;

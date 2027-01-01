@@ -22,8 +22,8 @@ function flowerShape(): THREE.BufferGeometry {
     pos.push(x, y, z); nor.push(nx, ny, nz); col.push(c[0], c[1], c[2]); uv.push(x * 3, z * 3 + y); fold.push(f);
   };
   const green = [0.12, 0.24, 0.05];
-  const white = [0.92, 0.9, 0.86];
-  const edge = [1, 1, 1];
+  const white = [0.68, 0.66, 0.61];
+  const edge = [0.76, 0.75, 0.71];
   const gold = [1, 0.62, 0.08];
   // Two crossed strips for the stem.
   for (const [x, z] of [[1, 0], [0, 1]]) {
@@ -76,21 +76,24 @@ export class Flowers {
     this.shown = new THREE.InstancedBufferAttribute(new Float32Array(FLOWERS.most), 1);
     this.shown.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aOpen', this.shown);
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, bumpMap: grainTexture(kit, 15), bumpScale: 0.2, emissive: 0xffffff, emissiveIntensity: 0.05 });
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, bumpMap: grainTexture(kit, 15), bumpScale: 0.2, emissive: 0xffffff, emissiveIntensity: 0.02 });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = living.uTime;
+      shader.uniforms.uHeart = living.uHeart;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
 attribute float aFold;
 attribute float aOpen;
-uniform float uTime;`)
+uniform float uTime;
+uniform vec4 uHeart;`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 float grown = smoothstep(0.0, 0.35, aOpen);
 float opened = smoothstep(0.4, 1.0, aOpen);
 float reach = length(transformed.xz) * aFold;
 transformed.xz *= mix(1.0, mix(0.22, 1.0, opened), aFold);
 transformed.y += (1.0 - opened) * reach * 0.95;
-transformed *= grown;
+// They bow down where the player is, so the cushion is never lost among them.
+transformed *= grown * mix(0.25, 1.0, smoothstep(0.55, 1.05, distance(instanceMatrix[3].xyz, uHeart.xyz)));
 transformed.xz += vec2(sin(uTime * 1.6 + instanceMatrix[3].x * 3.0), cos(uTime * 1.3 + instanceMatrix[3].y * 3.0)) * 0.06 * transformed.y;`);
     };
     this.mesh = new THREE.InstancedMesh(geometry, material, FLOWERS.most);
@@ -154,21 +157,22 @@ transformed.xz += vec2(sin(uTime * 1.6 + instanceMatrix[3].x * 3.0), cos(uTime *
     return woke;
   }
 
-  update(dt: number): void {
+  /** `close` folds them up for the night, 0 to 1. */
+  update(dt: number, close: number): void {
     for (let i = 0; i < this.places.length; i += 1) {
       this.open[i] += (this.goal[i] - this.open[i]) * Math.min(1, dt * 1.9);
-      this.shown.setX(i, this.open[i]);
+      this.shown.setX(i, Math.min(this.open[i], 1 - close * 0.62));
     }
     this.shown.needsUpdate = true;
   }
 
-  /** An open flower for a butterfly to visit. */
-  visit(into: THREE.Vector3): boolean {
-    if (this.places.length === 0) return false;
+  /** An open flower for a butterfly to visit: where it is on the wall, with the place in `into`. */
+  visit(into: THREE.Vector3): { u: number; v: number } | null {
+    if (this.places.length === 0) return null;
     const i = Math.floor(Math.random() * this.places.length);
-    if (this.open[i] < 0.8) return false;
+    if (this.open[i] < 0.8) return null;
     const p = this.places[i];
     pointAt(p.u, p.v, reliefAt(p.u, p.v) + 0.42, into);
-    return true;
+    return p;
   }
 }
